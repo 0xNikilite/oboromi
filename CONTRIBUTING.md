@@ -62,6 +62,11 @@ same command on all platforms:
 cmake --build build
 ```
 
+CMake refreshes rapid-arm-emu from my (Nikilite) fork's `main` branch on
+Codeberg before compiling. To build with the revision already in
+`Cargo.lock`, configure with `-DOBOROMI_UPDATE_RAPID=OFF`. For direct Cargo
+commands, run `cargo update -p rapid-arm-emu` first to refresh that revision.
+
 ### 3. run the executable
 
 The executable is placed directly in `build/`:
@@ -78,14 +83,19 @@ The executable is placed directly in `build/`:
 
 ## tests
 
-Run the core tests with `cargo test --locked -p oboromi-core`. The CPU suite
-uses [rapid-arm-emu](https://codeberg.org/vrtgs/rapid-arm-emu), including when
+```sh
+cargo update -p rapid-arm-emu
+cargo test --locked -p oboromi-core
+```
+
+The CPU suite uses [rapid-arm-emu](https://codeberg.org/Nikilite/rapid-arm-emu), including when
 run from the GUI. Integration tests exercise multiple cores, shared guest RAM
 and task control.
 
 ## running a homebrew image
 
 ```sh
+cargo update -p rapid-arm-emu
 cargo run --locked -p oboromi-core --example run_nro -- /path/to/homebrew.nro
 ```
 

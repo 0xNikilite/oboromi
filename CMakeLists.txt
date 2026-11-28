@@ -13,7 +13,18 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(Corrosion)
 
-corrosion_import_crate(MANIFEST_PATH ${CMAKE_SOURCE_DIR}/Cargo.toml)
+corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" LOCKED)
+
+option(OBOROMI_UPDATE_RAPID "Update rapid-arm-emu from main before building" ON)
+if(OBOROMI_UPDATE_RAPID)
+    add_custom_target(update-rapid
+        COMMAND "${Rust_CARGO}" update -p rapid-arm-emu
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Updating rapid-arm-emu from Codeberg"
+        VERBATIM
+    )
+    add_dependencies(cargo-prebuild_oboromi_core update-rapid)
+endif()
 
 # Qt6 GUI
 # Configure with: cmake -B build -DCMAKE_PREFIX_PATH="C:/Qt/6.12.0/msvc2022_64" (or your path)

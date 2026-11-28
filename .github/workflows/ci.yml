@@ -107,6 +107,9 @@ jobs:
           sudo apt-get install -y spirv-tools mesa-vulkan-drivers libvulkan1
           echo "VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json" >> "$GITHUB_ENV"
 
+      - name: Update rapid-arm-emu
+        run: cargo update -p rapid-arm-emu
+
       - name: Build project
         shell: bash
         run: |

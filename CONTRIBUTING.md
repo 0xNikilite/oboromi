@@ -83,6 +83,16 @@ uses [rapid-arm-emu](https://codeberg.org/vrtgs/rapid-arm-emu), including when
 run from the GUI. Integration tests exercise multiple cores, shared guest RAM
 and task control.
 
+## running a homebrew image
+
+```sh
+cargo run --locked -p oboromi-core --example run_nro -- /path/to/homebrew.nro
+```
+
+The runner accepts page-aligned NRO0 images and prints the guest PC and reason
+for the first exception. It sets up a minimal homebrew context. Horizon
+services, assets and graphics are outside this runner.
+
 ## code style
 
 ~~- Run `cargo fmt` before committing, please.~~ (skip this for now)

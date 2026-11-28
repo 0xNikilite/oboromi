@@ -164,13 +164,21 @@ impl CpuManager {
     }
 
     pub fn map_code(&mut self, base: u64, image: File) -> Result<(), BackendError> {
+        self.map_image(base, image, MemProt::READ | MemProt::EXECUTE)
+    }
+
+    pub(super) fn map_image(
+        &mut self,
+        base: u64,
+        image: File,
+        permissions: MemProt,
+    ) -> Result<(), BackendError> {
         let size = image.metadata()?.len();
         if size == 0 || !size.is_multiple_of(PAGE_SIZE) || !base.is_multiple_of(PAGE_SIZE) {
             return Err("code image and mapping must be page aligned and nonempty".into());
         }
-        self.space.modify_blocking(|space| {
-            space.map_object(base, size, image, false, MemProt::READ | MemProt::EXECUTE)
-        })?;
+        self.space
+            .modify_blocking(|space| space.map_object(base, size, image, false, permissions))?;
         Ok(())
     }
 

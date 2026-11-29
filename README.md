@@ -17,7 +17,7 @@ oboromi is an experimental emulator written primarily in Rust, with a Qt 6 debug
 
 ## status
 
-oboromi runs small ARM64 programs and replays GPU copy commands. Commercial
+oboromi runs small AArch64 programs and replays GPU copy commands. Commercial
 games don't boot yet.
 
 [![oboromi progress map][progress-map]][progress]
@@ -36,7 +36,8 @@ you can click the map for a closer look at Switch 2 CPU instructions, shaders an
 
 - Use **Run CPU Tests** and **Run GPU Tests** in Qt to see what passes.
 - Open the [texture demo](docs/ampere-gpu.md#texture-demo) to try a copy with your own image.
-- Run the [NRO diagnostic](CONTRIBUTING.md#running-a-homebrew-image) to see where a homebrew app stops.
+- Choose **File > Run NRO demo** or **Open NRO...** to run a guest and see
+  its debug output and stop reason. [Homebrew guide](CONTRIBUTING.md#running-a-homebrew-image)
 
 [progress]: https://0xnikilite.github.io/oboromi/
 [progress-map]: https://0xnikilite.github.io/oboromi/status.svg

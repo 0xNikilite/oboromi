@@ -1,12 +1,16 @@
 #include "MainWindow.h"
 
 #include <QDesktopServices>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFontDatabase>
+#include <QKeySequence>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenuBar>
+#include <QPalette>
 #include <QPushButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -18,10 +22,18 @@
 
 namespace {
 
-QColor colorForLine(const QString &line) {
-    if (line.contains("PASS")) return QColor(50, 255, 50);
-    if (line.contains("FAIL")) return QColor(255, 50, 50);
-    return QColor(200, 200, 200);
+QColor colorForLine(const QString &line, const QPalette &palette) {
+    const bool dark = palette.color(QPalette::Base).lightness() < 128;
+    if (!line.startsWith("Guest:")) {
+        if (line.startsWith("Stopped:"))
+            return dark ? QColor(255, 188, 90) : QColor(139, 80, 0);
+        if (line.startsWith("Guest returned") || line.startsWith("Guest exited") ||
+            line.contains("PASS"))
+            return dark ? QColor(90, 230, 120) : QColor(0, 110, 40);
+        if (line.contains("FAIL"))
+            return dark ? QColor(255, 110, 110) : QColor(175, 20, 20);
+    }
+    return palette.color(QPalette::Text);
 }
 
 }
@@ -33,16 +45,31 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     buildMenuBar();
     buildUi();
 
-    connect(&m_cpuWatcher, &QFutureWatcher<std::vector<std::string>>::finished,
-            this, &MainWindow::onCpuTestsFinished);
-    connect(&m_gpuWatcher, &QFutureWatcher<std::vector<std::string>>::finished,
-            this, &MainWindow::onGpuTestsFinished);
+    connect(&m_runWatcher, &QFutureWatcher<std::vector<std::string>>::finished, this, [this] {
+        delete m_logList->takeItem(m_logList->count() - 1);
+        const auto lines = m_runWatcher.result();
+        if (!lines.empty() && m_logList->item(0)->text() == QString::fromStdString(lines.front()))
+            delete m_logList->takeItem(0);
+        for (const auto &line : lines) {
+            auto *item = new QListWidgetItem(QString::fromStdString(line));
+            item->setForeground(colorForLine(item->text(), m_logList->palette()));
+            m_logList->addItem(item);
+        }
+        m_logList->scrollToBottom();
+        setRunActive(false);
+    });
 
-    m_logList->addItem("Open the texture demo or run a test suite to begin.");
+    m_logList->addItem("Open an NRO or try Run NRO demo in the File menu.");
 }
 
 void MainWindow::buildMenuBar() {
     auto *fileMenu = menuBar()->addMenu("&File");
+    m_openNroAction = fileMenu->addAction("&Open NRO...");
+    m_openNroAction->setShortcut(QKeySequence::Open);
+    connect(m_openNroAction, &QAction::triggered, this, &MainWindow::onOpenNro);
+    m_homebrewDemoAction = fileMenu->addAction("Run NRO demo");
+    connect(m_homebrewDemoAction, &QAction::triggered, this, &MainWindow::onRunHomebrewDemo);
+    fileMenu->addSeparator();
     auto *quitAction = fileMenu->addAction("&Quit");
     quitAction->setMenuRole(QAction::QuitRole);
     connect(quitAction, &QAction::triggered, this, &QWidget::close);
@@ -77,6 +104,9 @@ void MainWindow::buildUi() {
     connect(m_gpuButton, &QPushButton::clicked, this, &MainWindow::onRunGpuTestsClicked);
     auto *textureButton = new QPushButton("Texture demo", central);
     connect(textureButton, &QPushButton::clicked, this, [this] { showTextureDemo(this); });
+    m_nroButton = new QPushButton("Open NRO...", central);
+    connect(m_nroButton, &QPushButton::clicked, this, &MainWindow::onOpenNro);
+    buttons->addWidget(m_nroButton);
     buttons->addWidget(textureButton);
     buttons->addWidget(m_cpuButton);
     buttons->addWidget(m_gpuButton);
@@ -84,7 +114,6 @@ void MainWindow::buildUi() {
     layout->addLayout(buttons);
 
     auto *resultsLabel = new QLabel("Results:", central);
-    resultsLabel->setStyleSheet("color: rgb(200, 200, 200);");
     layout->addWidget(resultsLabel);
 
     m_logList = new QListWidget(central);
@@ -94,41 +123,46 @@ void MainWindow::buildUi() {
     setCentralWidget(central);
 }
 
-void MainWindow::setTestsRunning(bool running) {
-    m_cpuButton->setEnabled(!running);
-    m_gpuButton->setEnabled(!running);
+void MainWindow::setRunActive(bool active) {
+    m_cpuButton->setEnabled(!active);
+    m_gpuButton->setEnabled(!active);
+    m_nroButton->setEnabled(!active);
+    m_openNroAction->setEnabled(!active);
+    m_homebrewDemoAction->setEnabled(!active);
 }
 
-void MainWindow::appendLines(const std::vector<std::string> &lines) {
+void MainWindow::startRun(QFuture<std::vector<std::string>> future, const QString &message) {
+    setRunActive(true);
     m_logList->clear();
-    for (const auto &line : lines) {
-        auto *item = new QListWidgetItem(QString::fromStdString(line));
-        item->setForeground(colorForLine(item->text()));
-        m_logList->addItem(item);
-    }
+    m_logList->addItem(message);
+    m_logList->addItem("Running...");
+    m_runWatcher.setFuture(future);
 }
 
 void MainWindow::onRunCpuTestsClicked() {
-    setTestsRunning(true);
-    m_logList->clear();
-    m_logList->addItem("Running ARM64 tests with rapid...");
-    m_cpuWatcher.setFuture(QtConcurrent::run(RustBridge::runCpuTests));
+    startRun(QtConcurrent::run(RustBridge::runCpuTests), "A64 tests with rapid");
 }
 
 void MainWindow::onRunGpuTestsClicked() {
-    setTestsRunning(true);
-    m_logList->clear();
-    m_logList->addItem("Running GPU command and shader decoder tests...");
-    m_logList->addItem("Running SM86 instruction translations...");
-    m_gpuWatcher.setFuture(QtConcurrent::run(RustBridge::runGpuTests));
+    startRun(QtConcurrent::run(RustBridge::runGpuTests), "GPU command and shader tests");
 }
 
-void MainWindow::onCpuTestsFinished() {
-    appendLines(m_cpuWatcher.result());
-    setTestsRunning(false);
+void MainWindow::onOpenNro() {
+    QFileDialog::Options options;
+#ifdef Q_OS_LINUX
+    options |= QFileDialog::DontUseNativeDialog;
+#endif
+    const auto path = QFileDialog::getOpenFileName(this, "Open homebrew", {},
+                                                   "Homebrew images (*.nro)", nullptr, options);
+    if (path.isEmpty()) return;
+
+    auto future = QtConcurrent::run([path = path.toUtf8()] {
+        return RustBridge::runHomebrew(path.constData());
+    });
+    startRun(future, QString("Homebrew: %1").arg(QFileInfo(path).fileName()));
 }
 
-void MainWindow::onGpuTestsFinished() {
-    appendLines(m_gpuWatcher.result());
-    setTestsRunning(false);
+void MainWindow::onRunHomebrewDemo() {
+    auto future = QtConcurrent::run([] { return RustBridge::runHomebrew(nullptr); });
+    startRun(future, "NRO demo");
 }

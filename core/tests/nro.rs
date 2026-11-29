@@ -81,3 +81,48 @@ fn nro_rejects_truncated_and_overlapping_segments() -> Result<(), BackendError> 
     assert!(nro::load(overlapping).is_err());
     Ok(())
 }
+
+#[test]
+fn bundled_demo_logs_and_returns_the_guest_sum() -> Result<(), BackendError> {
+    let mut lines = Vec::new();
+    nro::run_demo(TIMEOUT, |line| lines.push(line.to_owned()))?;
+    assert_eq!(
+        lines,
+        [
+            "A64 entry at 0x10000000",
+            "Guest: Hello from NRO guest code ;)",
+            "Guest returned with X0=0x24",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn debug_string_rejects_unmapped_guest_memory_and_resumes() -> Result<(), BackendError> {
+    let file = image(&[
+        0xd280_0000, // MOV X0, #0 (unmapped)
+        0xd280_0021, // MOV X1, #1
+        0xd400_04e1, // SVC #0x27
+        0xd65f_03c0, // RET
+    ])?;
+    let mut lines = Vec::new();
+    nro::run(file, TIMEOUT, |line| lines.push(line.to_owned()))?;
+    assert_eq!(
+        lines,
+        ["A64 entry at 0x10000000", "Guest returned with X0=0xd401"]
+    );
+    Ok(())
+}
+
+#[test]
+fn homebrew_runner_distinguishes_exit_from_an_unhandled_svc() -> Result<(), BackendError> {
+    let mut lines = Vec::new();
+    nro::run(image(&[0xd400_00e1])?, TIMEOUT, |line| {
+        lines.push(line.to_owned())
+    })?;
+    assert_eq!(lines.last().unwrap(), "Guest exited via svcExitProcess.");
+
+    let error = nro::run(image(&[0xd400_1241])?, TIMEOUT, |_| {}).unwrap_err();
+    assert!(error.to_string().contains("unhandled SVC #0x92"));
+    Ok(())
+}

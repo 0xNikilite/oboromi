@@ -133,7 +133,7 @@ fn verify(case: &Case, stop: Stop) -> Result<(), BackendError> {
 pub fn run_tests() -> Vec<String> {
     let start = Instant::now();
     let mut lines = Vec::with_capacity(CASES.len() + 2);
-    lines.push("ARM64 tests with rapid".to_owned());
+    lines.push("A64 tests with rapid".to_owned());
     let mut passed = 0;
     for case in CASES {
         let begin = Instant::now();

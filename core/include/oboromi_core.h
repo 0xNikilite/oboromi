@@ -189,6 +189,13 @@ void oboromi_run_cpu_tests(LineCallback cb);
 /// as "oboromi_run_cpu_tests"
 void oboromi_run_gpu_tests(LineCallback cb);
 
+/// Runs an NRO or the bundled demo. Call from a worker thread.
+///
+/// # Safety
+/// If non-null, `path` must point to a null-terminated UTF-8 path valid for
+/// the duration of the call. A null pointer selects the bundled demo.
+void oboromi_run_homebrew(const char* path, LineCallback cb);
+
 bool oboromi_texture_transfer(const uint8_t* input, uint8_t* output, size_t len, uint32_t width, uint32_t height, bool upload);
 
 }  // extern "C"

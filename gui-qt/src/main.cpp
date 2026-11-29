@@ -25,7 +25,7 @@ void showSplashThenMainWindow(QApplication &app) {
     splash->showMessage(
         "Experimental\n"
         "This is an experimental foundation for Switch 2 emulation.\n"
-        "Without a kernel exploit, running retail games is currently impossible.",
+        "NRO homebrew diagnostics are available. Commercial games do not boot yet.",
         Qt::AlignHCenter | Qt::AlignBottom, QColor(180, 180, 180));
     splash->show();
 

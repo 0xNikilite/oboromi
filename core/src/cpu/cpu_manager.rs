@@ -26,7 +26,47 @@ pub struct Stop {
 
 type Stops = Arc<Mutex<HashMap<TaskHandle, mpsc::Sender<Stop>>>>;
 
-struct Handler(Stops);
+const MAX_DEBUG_OUTPUT: usize = 64 * 1024;
+const INVALID_SIZE: u64 = 0xca01;
+const INVALID_CURRENT_MEMORY: u64 = 0xd401;
+
+#[derive(Default)]
+pub(super) struct DebugOutput {
+    pub bytes: Vec<u8>,
+    pub truncated: bool,
+}
+
+pub(super) type DebugCapture = Arc<Mutex<DebugOutput>>;
+
+struct Handler {
+    stops: Stops,
+    debug: Option<DebugCapture>,
+}
+
+async fn output_debug_string(task: &mut TaskMutator<'_>, capture: &DebugCapture) -> u64 {
+    let (address, size) = task.with_state(|state| (state.x[0], state.x[1]));
+    if size == 0 {
+        return 0;
+    }
+    if size > MAX_DEBUG_OUTPUT as u64 {
+        return INVALID_SIZE;
+    }
+    if address.checked_add(size).is_none() {
+        return INVALID_CURRENT_MEMORY;
+    }
+
+    let mut bytes = vec![0; size as usize];
+    if task.load(address, &mut bytes).await.is_err() {
+        return INVALID_CURRENT_MEMORY;
+    }
+
+    let mut log = capture.lock().unwrap();
+    let available = MAX_DEBUG_OUTPUT - log.bytes.len();
+    log.truncated |= bytes.len() > available;
+    log.bytes
+        .extend_from_slice(&bytes[..bytes.len().min(available)]);
+    0
+}
 
 impl InterruptHandler for Handler {
     fn on_exception<'t, 'a: 't>(
@@ -36,7 +76,12 @@ impl InterruptHandler for Handler {
         exception: Exception,
     ) -> impl ContextHandler + 't {
         async move {
-            let sender = self.0.lock().unwrap().remove(ctx.task());
+            if let (Exception::Svc(0x27), Some(capture)) = (&exception, &self.debug) {
+                let result = output_debug_string(&mut task, capture).await;
+                task.with_state(|state| state.x[0] = result);
+                return;
+            }
+            let sender = self.stops.lock().unwrap().remove(ctx.task());
             if let Some(sender) = sender {
                 let state = task.with_state(|state| state.clone());
                 let _ = sender.send(Stop { exception, state });
@@ -54,7 +99,7 @@ impl InterruptHandler for Handler {
         async {}
     }
     fn on_task_exit(&self, task: &TaskHandle, _: i64) {
-        self.0.lock().unwrap().remove(task);
+        self.stops.lock().unwrap().remove(task);
     }
 
     fn on_idle_core_interrupt(&self, _: CoreId, _: UserHalt) {}
@@ -157,8 +202,21 @@ impl CpuManager {
     }
 
     pub fn with_cores(cores: NonZero<usize>) -> Result<Self, BackendError> {
+        Self::with_debug_capture(cores, None)
+    }
+
+    pub(super) fn with_debug_capture(
+        cores: NonZero<usize>,
+        debug: Option<DebugCapture>,
+    ) -> Result<Self, BackendError> {
         let stops = Arc::new(Mutex::new(HashMap::new()));
-        let cpu = Cpu::new(cores, Handler(stops.clone()))?;
+        let cpu = Cpu::new(
+            cores,
+            Handler {
+                stops: stops.clone(),
+                debug,
+            },
+        )?;
         let space = cpu.handle().create_addr_space();
         Ok(Self { cpu, space, stops })
     }

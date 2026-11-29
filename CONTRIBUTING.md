@@ -94,14 +94,19 @@ and task control.
 
 ## running a homebrew image
 
+In Qt, choose **File > Run NRO demo** to try the included program,
+or **File > Open NRO...** to load your own homebrew.
+
 ```sh
-cargo update -p rapid-arm-emu
+cargo run --locked -p oboromi-core --example run_nro -- --demo
 cargo run --locked -p oboromi-core --example run_nro -- /path/to/homebrew.nro
 ```
 
-The runner accepts page-aligned NRO0 images and prints the guest PC and reason
-for the first exception. It sets up a minimal homebrew context. Horizon
-services, assets and graphics are outside this runner.
+The runner accepts page-aligned NRO0 images and sets up a minimal homebrew
+context. It captures up to 64 KiB of guest debug output via
+`svcOutputDebugString` and reports a normal return, process exit, timeout or
+the PC of the first unsupported call or exception. Horizon services, assets
+and homebrew graphics are still ahead.
 
 ## code style
 

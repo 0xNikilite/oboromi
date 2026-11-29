@@ -69,6 +69,33 @@ pub extern "C" fn oboromi_run_gpu_tests(cb: LineCallback) {
     }
 }
 
+/// Runs an NRO or the bundled demo. Call from a worker thread.
+///
+/// # Safety
+/// If non-null, `path` must point to a null-terminated UTF-8 path valid for
+/// the duration of the call. A null pointer selects the bundled demo.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oboromi_run_homebrew(path: *const c_char, cb: LineCallback) {
+    use crate::cpu::nro;
+    use std::{ffi::CStr, fs::File, time::Duration};
+
+    let run = || -> Result<(), crate::cpu::cpu_manager::BackendError> {
+        let timeout = Duration::from_secs(10);
+        let line = |line: &str| emit(cb, line);
+        if path.is_null() {
+            return nro::run_demo(timeout, line);
+        }
+        let path = unsafe { CStr::from_ptr(path) }.to_str()?;
+        nro::run(File::open(path)?, timeout, line)
+    };
+
+    match catch_unwind(run) {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => emit(cb, &format!("Stopped: {error}")),
+        Err(payload) => emit(cb, &format!("Stopped: {}", panic_message(&payload))),
+    }
+}
+
 /// Runs one texture demo upload or readback.
 /// # Safety
 /// Input and output must each address len bytes for the duration of the call.

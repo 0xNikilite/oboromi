@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+class QAction;
 class QListWidget;
 class QPushButton;
 
@@ -17,19 +18,21 @@ public:
 private slots:
     void onRunCpuTestsClicked();
     void onRunGpuTestsClicked();
-    void onCpuTestsFinished();
-    void onGpuTestsFinished();
+    void onOpenNro();
+    void onRunHomebrewDemo();
 
 private:
     void buildMenuBar();
     void buildUi();
-    void appendLines(const std::vector<std::string> &lines);
-    void setTestsRunning(bool running);
+    void startRun(QFuture<std::vector<std::string>> future, const QString &message);
+    void setRunActive(bool active);
 
     QListWidget *m_logList = nullptr;
     QPushButton *m_cpuButton = nullptr;
     QPushButton *m_gpuButton = nullptr;
 
-    QFutureWatcher<std::vector<std::string>> m_cpuWatcher;
-    QFutureWatcher<std::vector<std::string>> m_gpuWatcher;
+    QPushButton *m_nroButton = nullptr;
+    QAction *m_openNroAction = nullptr;
+    QAction *m_homebrewDemoAction = nullptr;
+    QFutureWatcher<std::vector<std::string>> m_runWatcher;
 };

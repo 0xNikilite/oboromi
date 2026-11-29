@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/0xNikilite/oboromi/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0-blue.svg?style=flat"></a>
+  <a href="license.txt"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0-blue.svg?style=flat"></a>
   <a href="https://discord.gg/g9sehj8bPz"><img alt="Discord" src="https://img.shields.io/discord/1387476383663390732?style=flat&label=Discord&color=5865F2&logo=discord&logoColor=white"></a>
 </p>
 
@@ -15,13 +15,33 @@
 
 oboromi is an experimental emulator written primarily in Rust, with a Qt 6 debugging frontend.
 
-## current focus
+## status
 
-we are developing a new [ARMv9 CPU emulator](https://codeberg.org/vrtgs/rapid-arm-emu) (credit: vrtgs), targeting the ARM extensions required by the ns2's T239.
+oboromi runs small ARM64 programs and replays GPU copy commands. Commercial
+games don't boot yet.
 
-the shader decoder targets NVIDIA SM86. The [Ampere GPU notes](docs/ampere-gpu.md) cover the native command channel, the C7B5 copy engine and headless submission replay.
+[![oboromi progress map][progress-map]][progress]
 
-oboromi cannot currently run commercial games or firmware.
+you can click the map for a closer look at Switch 2 CPU instructions, shaders and Horizon services.
+
+- **CPU and homebrew.** In a local build of [rapid][rapid], [OunceShell][ounceshell]
+  gets past NEON `DUP` and stops at a vector store. Floating-point, more NEON
+  instructions and commercial game loading are still missing, but we will get there.
+- **GPU.** Texture copies work in the demo. To draw a game frame, oboromi still
+  needs to handle the game's GPU commands and translate its shaders.
+- **Horizon.** IPC header parsing is in place. Kernel calls and services for
+  input, audio and storage are still missing.
+
+### try it
+
+- Use **Run CPU Tests** and **Run GPU Tests** in Qt to see what passes.
+- Open the [texture demo](docs/ampere-gpu.md#texture-demo) to try a copy with your own image.
+- Run the [NRO diagnostic](CONTRIBUTING.md#running-a-homebrew-image) to see where a homebrew app stops.
+
+[progress]: https://0xnikilite.github.io/oboromi/
+[progress-map]: https://0xnikilite.github.io/oboromi/status.svg
+[rapid]: https://codeberg.org/Nikilite/rapid-arm-emu
+[ounceshell]: https://github.com/ouncebrew/kaihen/releases/tag/20261127.1
 
 ## repository
 

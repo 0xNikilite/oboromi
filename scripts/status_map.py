@@ -20,7 +20,7 @@ COLORS = {
     "no explicit stub": "#2ea043",
     "contains a stub path": "#d29922",
     "ends in a stub": "#6e7681",
-    "registry entry": "#d29922",
+    "registry entry": "#a0a8b3",
     "no registry entry": "#6e7681",
 }
 A64_GROUPS = {
@@ -230,7 +230,7 @@ def label(x, y, size, value, css_class=""):
     return f'<text x="{x:.2f}" y="{y:.2f}" font-size="{size}" class="{css_class}">{escape(value)}</text>'
 
 
-def draw_group(group, x, y, w, h):
+def draw_group(group, x, y, w, h, show_lowering):
     name, items = group
     items = sorted(items, key=lambda item: COLORS[item[1]] == "#6e7681")
     inset = min(1, w / 8, h / 8)
@@ -245,6 +245,11 @@ def draw_group(group, x, y, w, h):
         for col, (item, status) in enumerate(cells):
             yield (f'<rect x="{x + col * cw:.2f}" y="{y + row * ch:.2f}" width="{cw - gap:.2f}" '
                    f'height="{ch - gap:.2f}" fill="{COLORS[status]}"><title>{escape(item)}: {status}</title></rect>')
+    if show_lowering:
+        lowered = sum(status == "lowering arm" for _, status in items)
+        with_count = f"{name} {lowered}/{len(items)}"
+        if w >= len(with_count) * 7 + 8:
+            name = with_count
     if w >= len(name) * 7 + 8 and h >= 20:
         yield label(x + 4, y + 15, 13, name, "group")
 
@@ -262,12 +267,12 @@ def draw_svg(panels, summaries):
         '<rect width="1000" height="565" fill="#0d1117"/>',
     ]
     slots = [(0, 36, 585, 299), (595, 36, 405, 299), (0, 372, 1000, 137)]
-    for (_, groups), summary, (x, y, w, h) in zip(panels, summaries, slots, strict=True):
+    for (panel, groups), summary, (x, y, w, h) in zip(panels, summaries, slots, strict=True):
         parts.append(label(x + 4, y - 9, 16, summary))
         for group, gx, gy, gw, gh in treemap(groups, x, y, w, h):
-            parts.extend(draw_group(group, gx, gy, gw, gh))
+            parts.extend(draw_group(group, gx, gy, gw, gh, show_lowering=panel == "a64"))
     parts.append(label(4, 535, 13, "Green = CPU lowering arm or shader handler with no explicit stub."))
-    parts.append(label(4, 555, 13, "Amber = shader handler with a stub path or Horizon registry entry. Gray = missing entry or a stub."))
+    parts.append(label(4, 555, 13, "Amber = shader with a stub path. Light gray = Horizon name in the registry. Dark gray = missing or stub."))
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
 
@@ -304,7 +309,7 @@ def draw_html(panels, summaries, rev, source_commit, ipc_methods):
         '<code>todo!</code> and <code>unimplemented!</code> paths in source.</p>',
         '<p>Horizon cells are unique service names marked S2 Yes in the '
         '<a href="https://switchbrew.org/w/index.php?title=Services_API&amp;oldid=15550#Service_List">Switchbrew service list</a>. '
-        'Amber means the exact name appears in the oboromi registry. A registry entry only reserves a name. '
+        'Light gray means the exact name appears in the oboromi registry. A registry entry only reserves a name. '
         f'The IPC definition file declares {ipc_methods} methods, and the generator gives declarations empty bodies.</p>',
     ]
     for (_, groups), summary in zip(panels, summaries, strict=True):

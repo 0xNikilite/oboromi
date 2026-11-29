@@ -20,7 +20,8 @@ COLORS = {
     "no explicit stub": "#2ea043",
     "contains a stub path": "#d29922",
     "ends in a stub": "#6e7681",
-    "registered": "#6e7681",
+    "registry entry": "#d29922",
+    "no registry entry": "#6e7681",
 }
 A64_GROUPS = {
     "dpimm": "Immediate",
@@ -190,11 +191,18 @@ def service_groups():
     names = re.findall(r'\("([^"]+)", nn::\w+::State::run\)', registry[2])
     if len(names) != int(registry[1]) or len(set(names)) != len(names):
         raise ValueError("Horizon service registry count mismatch")
+    registered = set(names)
+    catalog = ROOT / "scripts/switch2_services.txt"
+    services = [line for line in catalog.read_text().splitlines() if line and not line.startswith("#")]
+    if not services or len(set(services)) != len(services):
+        raise ValueError("empty or duplicate entries in the Switch 2 service catalog")
+
     groups = {}
-    for item in sorted(names, key=str.casefold):
+    for item in services:
         letter = item[0].upper()
         group = next((name for name in ("A-F", "G-L", "M-R", "S-Z") if name[0] <= letter <= name[-1]), "Other")
-        groups.setdefault(group, []).append((item, "registered"))
+        status = "registry entry" if item in registered else "no registry entry"
+        groups.setdefault(group, []).append((item, status))
     return list(groups.items())
 
 
@@ -249,7 +257,7 @@ def draw_svg(panels, summaries):
     parts = [
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 565" role="img" aria-labelledby="title desc">',
         '<title id="title">oboromi source inventory</title>',
-        '<desc id="desc">Switch 2 guest A64 variants, SM86 dispatch keys and registered Horizon service names. Each cell is one source entry.</desc>',
+        '<desc id="desc">Switch 2 guest A64 variants, SM86 dispatch keys and documented Switch 2 Horizon service names. Each cell is one entry.</desc>',
         '<style>text{font-family:system-ui,sans-serif;fill:#fff}.group{stroke:#0d1117;stroke-width:3;paint-order:stroke;pointer-events:none}</style>',
         '<rect width="1000" height="565" fill="#0d1117"/>',
     ]
@@ -258,8 +266,8 @@ def draw_svg(panels, summaries):
         parts.append(label(x + 4, y - 9, 16, summary))
         for group, gx, gy, gw, gh in treemap(groups, x, y, w, h):
             parts.extend(draw_group(group, gx, gy, gw, gh))
-    parts.append(label(4, 535, 13, "Green = lowering arm or shader handler with no explicit stub. Amber = shader handler with a stub path."))
-    parts.append(label(4, 555, 13, "Gray = no lowering arm, shader handler ending in a stub, or Horizon service registration."))
+    parts.append(label(4, 535, 13, "Green = CPU lowering arm or shader handler with no explicit stub."))
+    parts.append(label(4, 555, 13, "Amber = shader handler with a stub path or Horizon registry entry. Gray = missing entry or a stub."))
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
 
@@ -294,8 +302,10 @@ def draw_html(panels, summaries, rev, source_commit, ipc_methods):
         '<a href="https://github.com/Frizti/Fritchii/blob/f66ea633db6058efe31a9611718019e5bd1667eb/src/dynarmic/src/dynarmic/frontend/A64/translate/impl/pointer_authentication.cpp">Fritchii code</a>.</p></details>',
         '<p>SM86 counts unique keys in the generated dispatch table. Handler status comes from explicit '
         '<code>todo!</code> and <code>unimplemented!</code> paths in source.</p>',
-        f'<p>Horizon cells list registered service names. The IPC definition file declares {ipc_methods} methods. '
-        'The generator produces empty method bodies for declarations.</p>',
+        '<p>Horizon cells are unique service names marked S2 Yes in the '
+        '<a href="https://switchbrew.org/w/index.php?title=Services_API&amp;oldid=15550#Service_List">Switchbrew service list</a>. '
+        'Amber means the exact name appears in the oboromi registry. A registry entry only reserves a name. '
+        f'The IPC definition file declares {ipc_methods} methods, and the generator gives declarations empty bodies.</p>',
     ]
     for (_, groups), summary in zip(panels, summaries, strict=True):
         parts.append(f"<h2>{escape(summary)}</h2>")
@@ -315,6 +325,7 @@ def report(rapid, rev, output):
     services = service_groups()
     cc = counts(cpu)
     sc = counts(shaders)
+    hc = counts(services)
     definitions = (ROOT / "core/src/nn/auto.defs").read_text(encoding="utf-8")
     ipc_methods = len(re.findall(r"(?m)^[^\S\n]*\[\d+\][^\S\n]+\S", definitions))
     source_commit = git(ROOT, "rev-parse", "HEAD").strip()
@@ -322,7 +333,7 @@ def report(rapid, rev, output):
     summaries = [
         f"Switch 2 A64 profile: {cc.get('default trap', 0)}/{sum(cc.values())} variants lack a lowering arm",
         f"SM86: {sc.get('no explicit stub', 0)}/{sum(sc.values())} keys without explicit stubs",
-        f"Horizon: {sum(counts(services).values())} service names, {ipc_methods} IPC method declarations",
+        f"Switch 2 Horizon: {hc.get('registry entry', 0)}/{sum(hc.values())} documented names in the registry",
     ]
     output.mkdir(parents=True, exist_ok=True)
     (output / "status.svg").write_text(draw_svg(panels, summaries), encoding="utf-8")

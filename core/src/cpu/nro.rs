@@ -1,8 +1,11 @@
 //! Load a page-aligned NRO0 image using the homebrew entry ABI.
 
-use super::cpu_manager::{BackendError, CpuManager, DebugCapture};
+use super::{
+    cpu_manager::{BackendError, CpuManager, DebugCapture},
+    executable,
+};
 use rapid_arm_emu::address_space::{MemProt, PAGE_SIZE};
-use rapid_arm_emu::{handler::Exception, state::ExecState};
+use rapid_arm_emu::state::ExecState;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::num::NonZeroUsize;
@@ -126,64 +129,10 @@ fn load_with_debug_capture(
 }
 
 /// Run a homebrew image, collecting debug output and reporting its stop reason.
-pub fn run(file: File, timeout: Duration, mut line: impl FnMut(&str)) -> Result<(), BackendError> {
+pub fn run(file: File, timeout: Duration, line: impl FnMut(&str)) -> Result<(), BackendError> {
     let capture = DebugCapture::default();
     let (cpu, initial) = load_with_debug_capture(file, Some(capture.clone()))?;
-    let base = initial.pc;
-    line(&format!("A64 entry at {base:#x}"));
-    let stop = cpu.start(0, initial)?.wait_timeout(timeout);
-
-    let output = std::mem::take(&mut *capture.lock().unwrap());
-    for text in String::from_utf8_lossy(&output.bytes).lines() {
-        let mut escaped = String::new();
-        for ch in text.chars() {
-            if ch.is_control() && ch != '\t' {
-                escaped.extend(ch.escape_default());
-            } else {
-                escaped.push(ch);
-            }
-        }
-        line(&format!("Guest: {escaped}"));
-    }
-    if output.truncated {
-        line("Guest debug output truncated.");
-    }
-
-    let stop = match stop {
-        Err(error)
-            if error.downcast_ref::<std::sync::mpsc::RecvTimeoutError>()
-                == Some(&std::sync::mpsc::RecvTimeoutError::Timeout) =>
-        {
-            return Err(format!(
-                "guest did not finish within {} seconds",
-                timeout.as_secs_f64()
-            )
-            .into());
-        }
-        result => result?,
-    };
-    let pc = stop.state.pc;
-    match stop.exception {
-        Exception::Breakpoint(0) if pc == RETURN_PC => {
-            line(&format!("Guest returned with X0={:#x}", stop.state.x[0]));
-        }
-        Exception::Svc(0x07) => line("Guest exited via svcExitProcess."),
-        exception => {
-            let location = match pc.checked_sub(base) {
-                Some(offset) => format!("PC {pc:#x} (image base + {offset:#x})"),
-                None => format!("PC {pc:#x}"),
-            };
-            let reason = match exception {
-                Exception::Undefined { word } => format!("undefined A64 instruction {word:#010x}"),
-                Exception::Svc(id) => {
-                    format!("unhandled SVC #{id:#x} (PC points to the next instruction)")
-                }
-                other => format!("{other:?}"),
-            };
-            return Err(format!("{location}: {reason}").into());
-        }
-    }
-    Ok(())
+    executable::run(cpu, initial, capture, Some(RETURN_PC), timeout, line)
 }
 
 /// Run the bundled NRO demo. It logs through SVC 0x27, sums 1 through 8

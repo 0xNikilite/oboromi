@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 const CODE_BASE: u64 = 0x1000;
 const STACK_TOP: u64 = 0x8000;
 const BRK: u32 = 0xd420_0000;
+const TEST_RAM_SIZE: usize = 2 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Case {
@@ -89,7 +90,7 @@ const CASES: &[Case] = &[
     },
 ];
 
-fn run_case(case: &Case) -> Result<Stop, BackendError> {
+fn run_case(cpu: &mut CpuManager, case: &Case) -> Result<Stop, BackendError> {
     let mut image = tempfile::tempfile()?;
     image.set_len(PAGE_SIZE)?;
     for word in case.words.iter().copied().chain([BRK]) {
@@ -103,7 +104,7 @@ fn run_case(case: &Case) -> Result<Stop, BackendError> {
         state.x[reg] = value;
     }
 
-    let mut cpu = CpuManager::with_cores(NonZeroUsize::MIN)?;
+    cpu.reset_address_space();
     cpu.map_code(CODE_BASE, image)?;
     cpu.map_ram(STACK_TOP - PAGE_SIZE, PAGE_SIZE)?;
     cpu.start(0, state)?.wait_timeout(TIMEOUT)
@@ -134,10 +135,17 @@ pub fn run_tests() -> Vec<String> {
     let start = Instant::now();
     let mut lines = Vec::with_capacity(CASES.len() + 2);
     lines.push("A64 tests with rapid".to_owned());
+    let mut cpu = match CpuManager::with_ram_size(NonZeroUsize::MIN, TEST_RAM_SIZE) {
+        Ok(cpu) => cpu,
+        Err(error) => {
+            lines.push(format!("N CPU setup - FAIL: {error}"));
+            return lines;
+        }
+    };
     let mut passed = 0;
     for case in CASES {
         let begin = Instant::now();
-        let result = run_case(case).and_then(|stop| verify(case, stop));
+        let result = run_case(&mut cpu, case).and_then(|stop| verify(case, stop));
         let elapsed = begin.elapsed();
         let name = case.name;
         match result {
@@ -148,6 +156,7 @@ pub fn run_tests() -> Vec<String> {
             Err(error) => lines.push(format!("N {name} - FAIL: {error} ({elapsed:?})")),
         }
     }
+    drop(cpu);
     let total = CASES.len();
     let failed = total - passed;
     lines.push(format!(

@@ -15,8 +15,10 @@ libc = "0.2.177"
 memmap2 = "0.9.9"
 log = { workspace = true }
 ash = "0.38.0"
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-decode"] }
+sha2 = "0.10"
 
-rapid-arm-emu = { git = "https://codeberg.org/Nikilite/rapid-arm-emu", branch = "main" }
+rapid-arm-emu = { git = "https://codeberg.org/Nikilite/rapid-arm-emu", branch = "main", default-features = false }
 tempfile = "3"
 
 [features]

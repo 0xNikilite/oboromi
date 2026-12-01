@@ -6,3 +6,11 @@ members = [
 
 [workspace.dependencies]
 log = "0.4"
+
+[patch.crates-io]
+cranelift          = { git = "https://github.com/vrtgs/wasmtime.git", rev = "a2e3f654ad017586432084e29a6b917052be1059" }
+cranelift-codegen  = { git = "https://github.com/vrtgs/wasmtime.git", rev = "a2e3f654ad017586432084e29a6b917052be1059" }
+cranelift-frontend = { git = "https://github.com/vrtgs/wasmtime.git", rev = "a2e3f654ad017586432084e29a6b917052be1059" }
+cranelift-jit      = { git = "https://github.com/vrtgs/wasmtime.git", rev = "a2e3f654ad017586432084e29a6b917052be1059" }
+cranelift-module   = { git = "https://github.com/vrtgs/wasmtime.git", rev = "a2e3f654ad017586432084e29a6b917052be1059" }
+cranelift-native   = { git = "https://github.com/vrtgs/wasmtime.git", rev = "a2e3f654ad017586432084e29a6b917052be1059" }

@@ -108,6 +108,18 @@ context. It captures up to 64 KiB of guest debug output via
 the PC of the first unsupported call or exception. Horizon services, assets
 and homebrew graphics are still ahead.
 
+## running a standalone nso
+
+```sh
+cargo run --release --locked -p oboromi-core --example run_nso -- /path/to/program.nso
+```
+
+The headless runner loads raw or LZ4-compressed NSO0 segments, verifies the
+hashes requested by the header, and runs A64 code until `svcExitProcess`.
+It prints guest debug output and reports the first unsupported call or fault.
+ZBIC compression, programs that need other NSO modules, and Horizon services
+are still pending.
+
 ## code style
 
 ~~- Run `cargo fmt` before committing, please.~~ (skip this for now)

@@ -1,6 +1,6 @@
 //! A64 tasks running in a shared guest address space.
 
-use rapid_arm_emu::address_space::{AddrSpace, MemProt, PAGE_SIZE, Sharing};
+use rapid_arm_emu::address_space::{AddrSpace, MemProt, PAGE_SIZE, PageNumber, Sharing};
 use rapid_arm_emu::handler::{
     ContextHandler, Exception, InterruptHandler, TaskCtx, TaskMutator, UserHalt,
 };
@@ -56,7 +56,7 @@ async fn output_debug_string(task: &mut TaskMutator<'_>, capture: &DebugCapture)
     }
 
     let mut bytes = vec![0; size as usize];
-    if task.load(address, &mut bytes).await.is_err() {
+    if task.load_bytes(address, &mut bytes).await.is_err() {
         return INVALID_CURRENT_MEMORY;
     }
 
@@ -106,6 +106,14 @@ impl InterruptHandler for Handler {
 }
 
 pub type BackendError = Box<dyn Error + Send + Sync>;
+
+fn page_range(base: u64, size: u64) -> Result<(PageNumber, NonZero<u64>), BackendError> {
+    if !base.is_multiple_of(PAGE_SIZE) || !size.is_multiple_of(PAGE_SIZE) {
+        return Err("guest mapping must be page aligned".into());
+    }
+    let count = NonZero::new(size / PAGE_SIZE).ok_or("guest mapping must be nonempty")?;
+    Ok((PageNumber::from_vaddr(base), count))
+}
 
 fn validate_a64(state: &ExecState) -> Result<(), BackendError> {
     if state.pstate.0 & (PState::nRW.0 | PState::T.0) != 0 {
@@ -209,16 +217,33 @@ impl CpuManager {
         cores: NonZero<usize>,
         debug: Option<DebugCapture>,
     ) -> Result<Self, BackendError> {
+        Self::build(cores, usize::try_from(MEMORY_SIZE)?, debug)
+    }
+
+    pub(crate) fn with_ram_size(cores: NonZero<usize>, bytes: usize) -> Result<Self, BackendError> {
+        Self::build(cores, bytes, None)
+    }
+
+    fn build(
+        cores: NonZero<usize>,
+        ram_bytes: usize,
+        debug: Option<DebugCapture>,
+    ) -> Result<Self, BackendError> {
         let stops = Arc::new(Mutex::new(HashMap::new()));
-        let cpu = Cpu::new(
-            cores,
-            Handler {
+        let cpu = Cpu::builder()
+            .core_count(cores)
+            .ram_bytes(ram_bytes)
+            .build(Handler {
                 stops: stops.clone(),
                 debug,
-            },
-        )?;
+            })?;
         let space = cpu.handle().create_addr_space();
         Ok(Self { cpu, space, stops })
+    }
+
+    /// Use a fresh address space for subsequent tasks.
+    pub(crate) fn reset_address_space(&mut self) {
+        self.space = self.cpu.handle().create_addr_space();
     }
 
     pub fn map_code(&mut self, base: u64, image: File) -> Result<(), BackendError> {
@@ -232,20 +257,19 @@ impl CpuManager {
         permissions: MemProt,
     ) -> Result<(), BackendError> {
         let size = image.metadata()?.len();
-        if size == 0 || !size.is_multiple_of(PAGE_SIZE) || !base.is_multiple_of(PAGE_SIZE) {
-            return Err("code image and mapping must be page aligned and nonempty".into());
-        }
+        let (page, count) = page_range(base, size)?;
         self.space
-            .modify_blocking(|space| space.map_object(base, size, image, false, permissions))?;
+            .modify_blocking(|space| space.map_object(page, count, image, false, permissions))?;
         Ok(())
     }
 
     /// Map zeroed RAM, allocating backing pages on first write.
     pub fn map_ram(&mut self, base: u64, size: u64) -> Result<(), BackendError> {
+        let (page, count) = page_range(base, size)?;
         self.space.modify_blocking(|space| {
-            space.map_anon(
-                base,
-                size,
+            space.map(
+                page,
+                count,
                 MemProt::READ | MemProt::WRITE,
                 Sharing::PrivateLazy,
             )

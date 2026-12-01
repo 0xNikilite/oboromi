@@ -38,6 +38,7 @@ you can click the map for a closer look at Switch 2 CPU instructions, shaders an
 - Open the [texture demo](docs/ampere-gpu.md#texture-demo) to try a copy with your own image.
 - Choose **File > Run NRO demo** or **Open NRO...** to run a guest and see
   its debug output and stop reason. [Homebrew guide](CONTRIBUTING.md#running-a-homebrew-image)
+- Run a standalone NSO from the terminal. [NSO guide](CONTRIBUTING.md#running-a-standalone-nso)
 
 [progress]: https://0xnikilite.github.io/oboromi/
 [progress-map]: https://0xnikilite.github.io/oboromi/status.svg

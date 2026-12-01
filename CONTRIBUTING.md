@@ -117,8 +117,20 @@ cargo run --release --locked -p oboromi-core --example run_nso -- /path/to/progr
 The headless runner loads raw or LZ4-compressed NSO0 segments, verifies the
 hashes requested by the header, and runs A64 code until `svcExitProcess`.
 It prints guest debug output and reports the first unsupported call or fault.
-ZBIC compression, programs that need other NSO modules, and Horizon services
-are still pending.
+Use the ExeFS runner for programs with multiple modules.
+
+## booting an extracted exefs
+
+```sh
+cargo run --release --locked -p oboromi-core --example run_exefs -- /path/to/exefs
+```
+
+The directory needs `main.npdm` and `main`. The runner maps `rtld`, `main`,
+`subsdk0` through `subsdk9`, and `sdk` in loader order and enters the first
+module. The guest's `rtld` handles linking. oboromi reads the address-space
+type and stack size from NPDM and provides bootstrap memory and thread queries.
+The runner stops at the first unhandled syscall or CPU fault.
+ZBIC compression and Horizon service sessions are still pending.
 
 ## code style
 

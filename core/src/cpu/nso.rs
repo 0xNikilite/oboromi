@@ -40,6 +40,7 @@ struct Segment {
 struct Layout {
     segments: [Segment; 3],
     bss_size: u64,
+    memory_size: u64,
 }
 
 impl Layout {
@@ -119,7 +120,17 @@ impl Layout {
             }
             file_end = end;
         }
-        Ok(Self { segments, bss_size })
+        Ok(Self {
+            segments,
+            bss_size,
+            memory_size: (segments
+                .iter()
+                .map(|segment| segment.memory_offset + segment.size)
+                .max()
+                .unwrap()
+                + bss_size)
+                .next_multiple_of(PAGE_SIZE),
+        })
     }
 }
 
@@ -176,40 +187,72 @@ impl Segment {
     }
 }
 
-fn load(mut file: File, capture: DebugCapture) -> Result<(CpuManager, ExecState), BackendError> {
-    let mut header = [0; HEADER_SIZE];
-    file.rewind()?;
-    file.read_exact(&mut header)?;
-    let layout = Layout::parse(&header, file.metadata()?.len())?;
-    let [text, _, data] = layout.segments;
+pub(super) struct Module {
+    file: File,
+    layout: Layout,
+}
 
+impl Module {
+    pub(super) fn open(mut file: File) -> Result<Self, BackendError> {
+        let mut header = [0; HEADER_SIZE];
+        file.rewind()?;
+        file.read_exact(&mut header)?;
+        let layout = Layout::parse(&header, file.metadata()?.len())?;
+        Ok(Self { file, layout })
+    }
+
+    pub(super) fn size(&self) -> u64 {
+        self.layout.memory_size
+    }
+
+    pub(super) fn entry_offset(&self) -> u64 {
+        self.layout.segments[0].memory_offset
+    }
+
+    pub(super) fn map(
+        mut self,
+        cpu: &mut CpuManager,
+        base: u64,
+        mut mapped: impl FnMut(u64, u64, MemProt),
+    ) -> Result<(), BackendError> {
+        let data = self.layout.segments[2];
+        for segment in self.layout.segments {
+            if segment.size == 0 && segment.stored_size == 0 && segment.hash.is_none() {
+                continue;
+            }
+            let backing = segment.unpack(&mut self.file)?;
+            if segment.size != 0 {
+                let address = base + segment.memory_offset;
+                cpu.map_image(address, backing, segment.permissions)?;
+                mapped(
+                    address,
+                    segment.size.next_multiple_of(PAGE_SIZE),
+                    segment.permissions,
+                );
+            }
+        }
+        let data_pages = data.size.next_multiple_of(PAGE_SIZE);
+        let bss_end = (data.size + self.layout.bss_size).next_multiple_of(PAGE_SIZE);
+        if bss_end > data_pages {
+            let address = base + data.memory_offset + data_pages;
+            let size = bss_end - data_pages;
+            cpu.map_ram(address, size)?;
+            mapped(address, size, data.permissions);
+        }
+        Ok(())
+    }
+}
+
+fn load(file: File, capture: DebugCapture) -> Result<(CpuManager, ExecState), BackendError> {
+    let module = Module::open(file)?;
+    let entry = IMAGE_BASE + module.entry_offset();
     let mut cpu = CpuManager::with_debug_capture(NonZeroUsize::MIN, Some(capture))?;
-    for segment in layout.segments {
-        if segment.size == 0 && segment.stored_size == 0 && segment.hash.is_none() {
-            continue;
-        }
-        let backing = segment.unpack(&mut file)?;
-        if segment.size != 0 {
-            cpu.map_image(
-                IMAGE_BASE + segment.memory_offset,
-                backing,
-                segment.permissions,
-            )?;
-        }
-    }
-    let data_pages = data.size.next_multiple_of(PAGE_SIZE);
-    let bss_end = (data.size + layout.bss_size).next_multiple_of(PAGE_SIZE);
-    if bss_end > data_pages {
-        cpu.map_ram(
-            IMAGE_BASE + data.memory_offset + data_pages,
-            bss_end - data_pages,
-        )?;
-    }
+    module.map(&mut cpu, IMAGE_BASE, |_, _, _| {})?;
     cpu.map_ram(STACK_TOP - STACK_SIZE, STACK_SIZE)?;
     cpu.map_ram(TLS, PAGE_SIZE)?;
 
     let mut state = ExecState::initial();
-    state.pc = IMAGE_BASE + text.memory_offset;
+    state.pc = entry;
     state.sp = STACK_TOP;
     state.tpidrro_el0 = TLS;
     Ok((cpu, state))

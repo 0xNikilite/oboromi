@@ -1,5 +1,6 @@
 //! A64 tasks running in a shared guest address space.
 
+use super::horizon::ProcessMemory;
 use rapid_arm_emu::address_space::{AddrSpace, MemProt, PAGE_SIZE, PageNumber, Sharing};
 use rapid_arm_emu::handler::{
     ContextHandler, Exception, InterruptHandler, TaskCtx, TaskMutator, UserHalt,
@@ -11,7 +12,7 @@ use std::{
     error::Error,
     fs::File,
     num::NonZero,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex, OnceLock, mpsc},
     time::Duration,
 };
 
@@ -41,6 +42,7 @@ pub(super) type DebugCapture = Arc<Mutex<DebugOutput>>;
 struct Handler {
     stops: Stops,
     debug: Option<DebugCapture>,
+    process_memory: Option<Arc<OnceLock<ProcessMemory>>>,
 }
 
 async fn output_debug_string(task: &mut TaskMutator<'_>, capture: &DebugCapture) -> u64 {
@@ -76,10 +78,19 @@ impl InterruptHandler for Handler {
         exception: Exception,
     ) -> impl ContextHandler + 't {
         async move {
-            if let (Exception::Svc(0x27), Some(capture)) = (&exception, &self.debug) {
-                let result = output_debug_string(&mut task, capture).await;
-                task.with_state(|state| state.x[0] = result);
-                return;
+            if let Exception::Svc(id) = exception {
+                if id == 0x27
+                    && let Some(capture) = &self.debug
+                {
+                    let result = output_debug_string(&mut task, capture).await;
+                    task.with_state(|state| state.x[0] = result);
+                    return;
+                }
+                if let Some(memory) = self.process_memory.as_ref().and_then(|memory| memory.get())
+                    && memory.handle_svc(id, &mut task).await
+                {
+                    return;
+                }
             }
             let sender = self.stops.lock().unwrap().remove(ctx.task());
             if let Some(sender) = sender {
@@ -217,17 +228,30 @@ impl CpuManager {
         cores: NonZero<usize>,
         debug: Option<DebugCapture>,
     ) -> Result<Self, BackendError> {
-        Self::build(cores, usize::try_from(MEMORY_SIZE)?, debug)
+        Self::build(cores, usize::try_from(MEMORY_SIZE)?, debug, None)
+    }
+
+    pub(super) fn for_exefs(
+        debug: DebugCapture,
+        process_memory: Arc<OnceLock<ProcessMemory>>,
+    ) -> Result<Self, BackendError> {
+        Self::build(
+            NonZero::<usize>::MIN,
+            usize::try_from(MEMORY_SIZE)?,
+            Some(debug),
+            Some(process_memory),
+        )
     }
 
     pub(crate) fn with_ram_size(cores: NonZero<usize>, bytes: usize) -> Result<Self, BackendError> {
-        Self::build(cores, bytes, None)
+        Self::build(cores, bytes, None, None)
     }
 
     fn build(
         cores: NonZero<usize>,
         ram_bytes: usize,
         debug: Option<DebugCapture>,
+        process_memory: Option<Arc<OnceLock<ProcessMemory>>>,
     ) -> Result<Self, BackendError> {
         let stops = Arc::new(Mutex::new(HashMap::new()));
         let cpu = Cpu::builder()
@@ -236,6 +260,7 @@ impl CpuManager {
             .build(Handler {
                 stops: stops.clone(),
                 debug,
+                process_memory,
             })?;
         let space = cpu.handle().create_addr_space();
         Ok(Self { cpu, space, stops })

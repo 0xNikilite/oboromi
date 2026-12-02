@@ -32,7 +32,7 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 [[package]]
 name = "arm-instruction-decoder"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#185f6345131bb9c1bef1d9f2193307cd9b1d494a"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#c319e550d7720a2b7d9e428b1a762e532fd1b738"
 
 [[package]]
 name = "arrayvec"
@@ -156,7 +156,7 @@ dependencies = [
 [[package]]
 name = "cranelift"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -168,7 +168,7 @@ dependencies = [
 [[package]]
 name = "cranelift-assembler-x64"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "cranelift-assembler-x64-meta",
 ]
@@ -176,7 +176,7 @@ dependencies = [
 [[package]]
 name = "cranelift-assembler-x64-meta"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "cranelift-srcgen",
 ]
@@ -184,7 +184,7 @@ dependencies = [
 [[package]]
 name = "cranelift-bforest"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "cranelift-entity",
  "wasmtime-internal-core",
@@ -193,7 +193,7 @@ dependencies = [
 [[package]]
 name = "cranelift-bitset"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "wasmtime-internal-core",
 ]
@@ -201,7 +201,7 @@ dependencies = [
 [[package]]
 name = "cranelift-codegen"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "anyhow",
  "bumpalo",
@@ -229,7 +229,7 @@ dependencies = [
 [[package]]
 name = "cranelift-codegen-meta"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "cranelift-assembler-x64-meta",
  "cranelift-codegen-shared",
@@ -240,12 +240,12 @@ dependencies = [
 [[package]]
 name = "cranelift-codegen-shared"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 
 [[package]]
 name = "cranelift-control"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "arbitrary",
 ]
@@ -253,7 +253,7 @@ dependencies = [
 [[package]]
 name = "cranelift-entity"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "cranelift-bitset",
  "wasmtime-internal-core",
@@ -262,7 +262,7 @@ dependencies = [
 [[package]]
 name = "cranelift-frontend"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "cranelift-codegen",
  "hashbrown 0.17.2",
@@ -273,12 +273,12 @@ dependencies = [
 [[package]]
 name = "cranelift-isle"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 
 [[package]]
 name = "cranelift-jit"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "anyhow",
  "cranelift-codegen",
@@ -298,7 +298,7 @@ dependencies = [
 [[package]]
 name = "cranelift-module"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "anyhow",
  "cranelift-codegen",
@@ -309,7 +309,7 @@ dependencies = [
 [[package]]
 name = "cranelift-native"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "cranelift-codegen",
  "libc",
@@ -320,7 +320,7 @@ dependencies = [
 [[package]]
 name = "cranelift-srcgen"
 version = "0.139.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 
 [[package]]
 name = "crossbeam-utils"
@@ -365,7 +365,7 @@ dependencies = [
 [[package]]
 name = "emu-abi"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#185f6345131bb9c1bef1d9f2193307cd9b1d494a"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#c319e550d7720a2b7d9e428b1a762e532fd1b738"
 dependencies = [
  "bytemuck",
  "crossbeam-utils",
@@ -375,7 +375,7 @@ dependencies = [
 [[package]]
 name = "emu-bytecode"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#185f6345131bb9c1bef1d9f2193307cd9b1d494a"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#c319e550d7720a2b7d9e428b1a762e532fd1b738"
 dependencies = [
  "bytemuck",
  "emu-abi",
@@ -384,7 +384,7 @@ dependencies = [
 [[package]]
 name = "emu-common"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#185f6345131bb9c1bef1d9f2193307cd9b1d494a"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#c319e550d7720a2b7d9e428b1a762e532fd1b738"
 dependencies = [
  "arrayvec",
  "atomic-wait",
@@ -400,7 +400,7 @@ dependencies = [
 [[package]]
 name = "emu-mmu"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#185f6345131bb9c1bef1d9f2193307cd9b1d494a"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#c319e550d7720a2b7d9e428b1a762e532fd1b738"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -577,7 +577,7 @@ dependencies = [
 [[package]]
 name = "jit-compiler-core"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#185f6345131bb9c1bef1d9f2193307cd9b1d494a"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#c319e550d7720a2b7d9e428b1a762e532fd1b738"
 dependencies = [
  "anyhow",
  "arrayvec",
@@ -694,7 +694,7 @@ dependencies = [
 [[package]]
 name = "memops"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#185f6345131bb9c1bef1d9f2193307cd9b1d494a"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#c319e550d7720a2b7d9e428b1a762e532fd1b738"
 dependencies = [
  "bytemuck",
  "crossbeam-utils",
@@ -842,7 +842,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 [[package]]
 name = "rapid-arm-emu"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#185f6345131bb9c1bef1d9f2193307cd9b1d494a"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#c319e550d7720a2b7d9e428b1a762e532fd1b738"
 dependencies = [
  "anyhow",
  "arm-instruction-decoder",
@@ -884,9 +884,9 @@ dependencies = [
 
 [[package]]
 name = "regalloc2"
-version = "0.15.3"
+version = "0.15.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34f923657880712029496c2e68bb40bef163806b2011adde559b28bbcedc82ea"
+checksum = "f96f9aafc8017a29aac9910047746450f7379d9e9bb9c7dae1cf6ff925aac4e0"
 dependencies = [
  "allocator-api2",
  "bumpalo",
@@ -1108,7 +1108,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "wasmtime-internal-core"
 version = "52.0.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "hashbrown 0.17.2",
  "libm",
@@ -1117,7 +1117,7 @@ dependencies = [
 [[package]]
 name = "wasmtime-internal-jit-icache-coherence"
 version = "52.0.0-dev"
-source = "git+https://github.com/vrtgs/wasmtime.git?rev=a2e3f654ad017586432084e29a6b917052be1059#a2e3f654ad017586432084e29a6b917052be1059"
+source = "git+https://github.com/vrtgs/wasmtime.git?branch=main#3177af0221cd2f07f86cbd27599cd9993fac695f"
 dependencies = [
  "libc",
  "wasmtime-internal-core",

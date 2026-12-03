@@ -311,7 +311,22 @@ impl<'a> Decoder<'a> {
         self.type_void
     }
 
+    /// The Private OpVariable holding the register file and predicates.
+    pub fn state_variable(&self) -> u32 {
+        self.var_abstract_state
+    }
+
     pub fn init(&mut self) {
+        // Capabilities required by the integer/float types created below.
+        for cap in [
+            spirv::capability::INT8,
+            spirv::capability::INT16,
+            spirv::capability::INT64,
+            spirv::capability::FLOAT16,
+            spirv::capability::FLOAT64,
+        ] {
+            self.ir.emit_capability(cap);
+        }
         self.type_void = self.ir.emit_type_void();
         self.type_u8[1] = self.ir.emit_type_int(8, 0);
         self.type_u16[1] = self.ir.emit_type_int(16, 0);
@@ -438,7 +453,9 @@ impl<'a> Decoder<'a> {
 
     fn store_predicate(&mut self, val: u32) {
         let ptr = self.ir.emit_access_chain(self.type_ptr_u8[1], self.var_abstract_state, &[self.const_u32_1]);
-        self.ir.emit_store(ptr, val)
+        // The predicate field is u8, so narrow the u32 result before storing.
+        let val_u8 = self.ir.emit_u_convert(self.type_u8[1], val);
+        self.ir.emit_store(ptr, val_u8)
     }
 
     fn select_masked(&mut self, mask: u32, if_true: u32, if_false: u32) -> u32 {

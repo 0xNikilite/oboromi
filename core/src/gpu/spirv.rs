@@ -134,11 +134,46 @@ pub enum BuiltIn {
     SubgroupLocalInvocationId = 41,
 }
 
+// Logical-layout sections of a SPIR-V module (spec 2.4). Instructions are
+// routed into these buffers by opcode and concatenated by `finalize`.
+mod section {
+    pub const CAPABILITY: usize = 0;
+    pub const EXTENSION: usize = 1;
+    pub const EXT_INST_IMPORT: usize = 2;
+    pub const MEMORY_MODEL: usize = 3;
+    pub const ENTRY_POINT: usize = 4;
+    pub const EXECUTION_MODE: usize = 5;
+    pub const DEBUG: usize = 6;
+    pub const ANNOTATION: usize = 7;
+    pub const GLOBAL: usize = 8;
+    pub const FUNCTION: usize = 9;
+    pub const COUNT: usize = 10;
+}
+
+fn section_for(opcode: u32, operands: &[u32]) -> usize {
+    match opcode {
+        17 => section::CAPABILITY,
+        10 => section::EXTENSION,
+        11 => section::EXT_INST_IMPORT,
+        14 => section::MEMORY_MODEL,
+        15 => section::ENTRY_POINT,
+        16 | 331 => section::EXECUTION_MODE,
+        2..=7 | 330 => section::DEBUG,
+        71..=75 | 332 => section::ANNOTATION,
+        59 if operands.get(2) == Some(&storage_class::FUNCTION) => section::FUNCTION,
+        // Type declarations, constants, OpUndef and global variables.
+        1 | 19..=39 | 41..=46 | 48..=52 | 59 => section::GLOBAL,
+        _ => section::FUNCTION,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Emitter {
+    header: [u32; 5],
+    sections: [Vec<u32>; section::COUNT],
     words: Vec<u32>,
     next_id: u32,
-    bound_idx: usize,
+    last_function_op: u32,
 }
 
 impl Default for Emitter {
@@ -148,9 +183,11 @@ impl Default for Emitter {
 impl Emitter {
     pub fn new() -> Self {
         Self {
+            header: [0x07230203, 0x00010500, 0, 0, 0], // magic, version 1.5, bound patched by finalize
+            sections: std::array::from_fn(|_| Vec::with_capacity(256)),
             words: Vec::with_capacity(4096),
             next_id: 1, // SPIR-V IDs are 1-based; 0 is reserved
-            bound_idx: 0,
+            last_function_op: 0,
         }
     }
 
@@ -162,15 +199,25 @@ impl Emitter {
         id
     }
 
-    /// Access the emitted word stream
+    /// Access the assembled word stream (call `finalize` first)
     pub fn words(&self) -> &[u32] { &self.words }
     pub fn len(&self) -> usize { self.words.len() }
     pub fn id_bound(&self) -> u32 { self.next_id }
 
+    /// Whether the last instruction emitted into a function ends its block.
+    pub fn block_terminated(&self) -> bool {
+        matches!(self.last_function_op, 249..=255)
+    }
+
     fn inst(&mut self, opcode: u32, operands: &[u32]) {
         let wc = (1 + operands.len()) as u32;
-        self.words.push((wc << 16) | (opcode & 0xFFFF));
-        self.words.extend_from_slice(operands);
+        let section = section_for(opcode, operands);
+        if section == section::FUNCTION {
+            self.last_function_op = opcode;
+        }
+        let buf = &mut self.sections[section];
+        buf.push((wc << 16) | (opcode & 0xFFFF));
+        buf.extend_from_slice(operands);
     }
 
     fn typed_un(&mut self, op: u32, ty: u32, a: u32) -> u32 {
@@ -192,17 +239,23 @@ impl Emitter {
     }
 
     pub fn emit_header(&mut self) {
-        self.words.push(0x07230203); // magic
-        self.words.push(0x00010500); // version 1.5
-        self.words.push(0); // generator (unregistered)
-        self.bound_idx = self.words.len();
-        self.words.push(0); // bound (patched by finalize)
-        self.words.push(0); // schema
+        self.header = [
+            0x07230203, // magic
+            0x00010500, // version 1.5
+            0,          // generator (unregistered)
+            0,          // bound (patched by finalize)
+            0,          // schema
+        ];
     }
 
+    /// Assemble header + sections into the linear word stream. Must be called
+    /// before reading `words`, `len`, `to_bytes` or `validate`.
     pub fn finalize(&mut self) {
-        if self.bound_idx < self.words.len() {
-            self.words[self.bound_idx] = self.next_id;
+        self.header[3] = self.next_id;
+        self.words.clear();
+        self.words.extend_from_slice(&self.header);
+        for s in &self.sections {
+            self.words.extend_from_slice(s);
         }
     }
 
@@ -229,16 +282,9 @@ impl Emitter {
         let mut data = vec![r];
         data.extend(members.iter().map(|e| e.1));
         self.inst(30, &data);
-        // Debug names must precede annotations and types, so splice them in after the debug section.
-        let mut pos = 5;
-        while pos < self.words.len() && matches!(self.words[pos] & 0xFFFF, 2..=17 | 330 | 331) {
-            pos += (self.words[pos] >> 16) as usize;
-        }
-        let rest = self.words.split_off(pos);
         for i in 0..members.len() {
             self.emit_member_name(r, i as u32, members[i].0);
         }
-        self.words.extend(rest);
         r
     }
     pub fn emit_constant_typed<T: Literal>(&mut self, ty: u32, value: T) -> u32 {
@@ -1069,8 +1115,39 @@ mod tests {
     #[test]
     #[should_panic]
     fn validate_catches_bad_magic() {
-        let e = Emitter { words: vec![0xDEADBEEF, 0, 0, 1, 0], next_id: 1, bound_idx: 3 };
+        let e = Emitter { words: vec![0xDEADBEEF, 0, 0, 1, 0], ..Emitter::new() };
         e.validate();
+    }
+
+    #[test]
+    fn late_constant_goes_before_function() {
+        let mut e = Emitter::new();
+        e.emit_header();
+        let void_ty = e.emit_type_void();
+        let func_ty = e.emit_type_function(void_ty, &[]);
+        e.emit_function(void_ty, 0, func_ty);
+        e.emit_label();
+        // Emitted inside the function body, but belongs in the global section.
+        let u32_ty = e.emit_type_int(32, 0);
+        let _ = e.emit_constant_typed(u32_ty, 7u32);
+        e.emit_return();
+        e.emit_function_end();
+        e.finalize();
+        e.validate();
+
+        let (mut constant_pos, mut function_pos, mut label_pos) = (None, None, None);
+        let mut pos = 5;
+        while pos < e.words().len() {
+            match e.words()[pos] & 0xFFFF {
+                43 => constant_pos = Some(pos),
+                54 => function_pos = Some(pos),
+                248 => label_pos = Some(pos),
+                _ => {}
+            }
+            pos += (e.words()[pos] >> 16) as usize;
+        }
+        assert!(constant_pos < function_pos, "constant must precede OpFunction");
+        assert!(function_pos < label_pos, "OpFunction must precede OpLabel");
     }
 
     #[test]

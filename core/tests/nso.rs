@@ -210,6 +210,60 @@ fn exefs_bootstraps_rtld_and_calls_across_modules() -> Result<(), BackendError> 
 }
 
 #[test]
+fn exefs_heap_resize_preserves_existing_data_and_updates_query_memory() -> Result<(), BackendError>
+{
+    #[rustfmt::skip]
+    let main = [
+        // Allocate 2 MiB and write a marker, then grow to 4 MiB.
+        0xd2a0_0401, 0xd400_0021, 0x3500_0340, 0xaa01_03f4, 0x5280_0555, 0xb900_0295,
+        0xd2a0_0801, 0xd400_0021, 0x3500_0280, 0xeb14_003f, 0x5400_0241,
+        // Verify the stable heap base, the marker, and zero-filled new pages.
+        0xb940_0296, 0x7100_aadf, 0x5400_01e1, 0x9148_0297, 0xb940_02f6, 0x3500_0196,
+        // Shrink the heap and query the released address. It should be unmapped.
+        0xd2a0_0401, 0xd400_0021, 0x3500_0120, 0xd100_c3ff, 0x9100_03e0, 0xaa17_03e2,
+        0xd400_00c1, 0x3500_0080, 0xb940_13f6, 0x3500_0056, EXIT_PROCESS, 0xd420_0020,
+    ];
+    let directory = tempfile::tempdir()?;
+    write_npdm(directory.path(), 7)?;
+    fs::write(directory.path().join("main"), image(&main, false))?;
+    assert_eq!(
+        run_exefs(directory.path())?.last().unwrap(),
+        "Guest exited via svcExitProcess."
+    );
+    Ok(())
+}
+
+#[test]
+fn exefs_alias_mapping_keeps_existing_pages_and_unmaps_a_subrange() -> Result<(), BackendError> {
+    #[rustfmt::skip]
+    let main = [
+        // Get the alias base, map its first page, and write a marker to it.
+        0x5280_0041, 0x5290_0022, 0x72bf_ffe2, 0xd280_0003, 0xd400_0521, 0x3500_0380,
+        0xaa01_03f4, 0xaa14_03e0, 0xd282_0001, 0xd400_0581, 0x3500_02e0, 0x5280_0555,
+        0xb900_0295,
+        // Map across the existing page and verify its contents survived.
+        0xaa14_03e0, 0xd286_0001, 0xd400_0581, 0x3500_0220, 0xb940_0296, 0x7100_aadf,
+        0x5400_01c1,
+        // Unmap only the middle page and check its memory type.
+        0x9140_0697, 0xaa17_03e0, 0xd282_0001, 0xd400_05a1, 0x3500_0120, 0xd100_c3ff,
+        0x9100_03e0, 0xaa17_03e2, 0xd400_00c1, 0x3500_0080, 0xb940_13f6, 0x3500_0056,
+        EXIT_PROCESS, 0xd420_0020,
+    ];
+    let directory = tempfile::tempdir()?;
+    let metadata = directory.path().join("main.npdm");
+    write_npdm(directory.path(), 7)?;
+    let mut bytes = fs::read(&metadata)?;
+    set_word(&mut bytes, 0x14, 0x10_0000);
+    fs::write(metadata, bytes)?;
+    fs::write(directory.path().join("main"), image(&main, false))?;
+    assert_eq!(
+        run_exefs(directory.path())?.last().unwrap(),
+        "Guest exited via svcExitProcess."
+    );
+    Ok(())
+}
+
+#[test]
 fn exefs_accepts_main_alone_and_rejects_missing_loader_or_32_bit_metadata()
 -> Result<(), BackendError> {
     let directory = tempfile::tempdir()?;

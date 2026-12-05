@@ -717,6 +717,7 @@ name = "oboromi-core"
 version = "0.0.1"
 dependencies = [
  "ash",
+ "getrandom",
  "libc",
  "log",
  "lz4_flex",

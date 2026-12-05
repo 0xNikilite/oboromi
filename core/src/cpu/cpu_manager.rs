@@ -1,6 +1,6 @@
 //! A64 tasks running in a shared guest address space.
 
-use super::horizon::ProcessMemory;
+use super::horizon::Process;
 use rapid_arm_emu::address_space::{AddrSpace, MemProt, PAGE_SIZE, PageNumber, Sharing};
 use rapid_arm_emu::handler::{
     ContextHandler, Exception, InterruptHandler, TaskCtx, TaskMutator, UserHalt,
@@ -42,7 +42,7 @@ pub(super) type DebugCapture = Arc<Mutex<DebugOutput>>;
 struct Handler {
     stops: Stops,
     debug: Option<DebugCapture>,
-    process_memory: Option<Arc<OnceLock<ProcessMemory>>>,
+    process: Option<Arc<OnceLock<Process>>>,
 }
 
 async fn output_debug_string(task: &mut TaskMutator<'_>, capture: &DebugCapture) -> u64 {
@@ -86,8 +86,10 @@ impl InterruptHandler for Handler {
                     task.with_state(|state| state.x[0] = result);
                     return;
                 }
-                if let Some(memory) = self.process_memory.as_ref().and_then(|memory| memory.get())
-                    && memory.handle_svc(id, &mut task).await
+                if let Some(process) = self.process.as_ref().and_then(|process| process.get())
+                    && process
+                        .handle_svc(id, ctx.process().addr_space(), &mut task)
+                        .await
                 {
                     return;
                 }
@@ -233,13 +235,13 @@ impl CpuManager {
 
     pub(super) fn for_exefs(
         debug: DebugCapture,
-        process_memory: Arc<OnceLock<ProcessMemory>>,
+        process: Arc<OnceLock<Process>>,
     ) -> Result<Self, BackendError> {
         Self::build(
             NonZero::<usize>::MIN,
             usize::try_from(MEMORY_SIZE)?,
             Some(debug),
-            Some(process_memory),
+            Some(process),
         )
     }
 
@@ -251,7 +253,7 @@ impl CpuManager {
         cores: NonZero<usize>,
         ram_bytes: usize,
         debug: Option<DebugCapture>,
-        process_memory: Option<Arc<OnceLock<ProcessMemory>>>,
+        process: Option<Arc<OnceLock<Process>>>,
     ) -> Result<Self, BackendError> {
         let stops = Arc::new(Mutex::new(HashMap::new()));
         let cpu = Cpu::builder()
@@ -260,7 +262,7 @@ impl CpuManager {
             .build(Handler {
                 stops: stops.clone(),
                 debug,
-                process_memory,
+                process,
             })?;
         let space = cpu.handle().create_addr_space();
         Ok(Self { cpu, space, stops })

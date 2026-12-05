@@ -1,9 +1,9 @@
 //! Start a process from the NSOs in an extracted ExeFS directory.
 
 use super::{
-    cpu_manager::{BackendError, CpuManager, DebugCapture, MEMORY_SIZE},
+    cpu_manager::{BackendError, CpuManager, DebugCapture},
     executable,
-    horizon::{MAIN_THREAD_HANDLE, MemoryType, ProcessMemory},
+    horizon::{MAIN_STACK_TOP_OFFSET, MAIN_THREAD_HANDLE, MemoryType, Process, STACK_REGION_SIZE},
     nso::Module,
 };
 use rapid_arm_emu::{
@@ -27,6 +27,8 @@ const MODULE_NAMES: [&str; 13] = [
 struct Metadata {
     address_limit: u64,
     stack_size: u64,
+    main_priority: u8,
+    system_resource_size: u64,
 }
 
 impl Metadata {
@@ -50,12 +52,20 @@ impl Metadata {
         };
         let stack_size = u64::from(u32::from_le_bytes(meta[0x1c..0x20].try_into().unwrap()))
             .next_multiple_of(PAGE_SIZE);
-        if stack_size == 0 || stack_size > MEMORY_SIZE {
+        if stack_size == 0 || stack_size > STACK_REGION_SIZE - MAIN_STACK_TOP_OFFSET {
             return Err("main.npdm has an invalid stack size".into());
+        }
+        let main_priority = meta[0xe];
+        if main_priority > 63 {
+            return Err("main.npdm has an invalid main thread priority".into());
         }
         Ok(Self {
             address_limit: 1 << address_bits,
             stack_size,
+            main_priority,
+            system_resource_size: u64::from(u32::from_le_bytes(
+                meta[0x14..0x18].try_into().unwrap(),
+            )),
         })
     }
 }
@@ -86,19 +96,23 @@ pub fn run(
     let meta = Metadata::read(directory)?;
     let modules = read_modules(directory)?;
     let tls = meta.address_limit - PAGE_SIZE;
-    let stack_top = tls - PAGE_SIZE;
+    let stack_top = meta.address_limit - MAIN_STACK_TOP_OFFSET;
     let stack_base = stack_top - meta.stack_size;
     let entry = CODE_BASE + modules[0].1.entry_offset();
 
     let capture = DebugCapture::default();
-    let process_memory = Arc::new(OnceLock::new());
-    let mut cpu = CpuManager::for_exefs(capture.clone(), process_memory.clone())?;
-    let mut memory = ProcessMemory::new(meta.address_limit);
+    let process = Arc::new(OnceLock::new());
+    let mut cpu = CpuManager::for_exefs(capture.clone(), process.clone())?;
+    let bootstrap = Process::new(
+        meta.address_limit,
+        meta.main_priority,
+        meta.system_resource_size,
+    )?;
     let mut base = CODE_BASE;
     for (name, module) in modules {
         let end = base + module.size();
-        if end > stack_base - PAGE_SIZE {
-            return Err(format!("ExeFS {name} extends into the stack's guard page").into());
+        if end > bootstrap.heap_base() {
+            return Err(format!("ExeFS {name} extends into the heap region").into());
         }
         module
             .map(&mut cpu, base, |start, size, permissions| {
@@ -107,7 +121,7 @@ pub fn run(
                 } else {
                     MemoryType::CodeStatic
                 };
-                memory.record(start, size, kind, permissions);
+                bootstrap.record(start, size, kind, permissions);
             })
             .map_err(|error| format!("ExeFS {name}: {error}"))?;
         line(&format!("Mapped {name} at {base:#x}"));
@@ -116,10 +130,10 @@ pub fn run(
 
     let rw = MemProt::READ | MemProt::WRITE;
     cpu.map_ram(stack_base, meta.stack_size)?;
-    memory.record(stack_base, meta.stack_size, MemoryType::Stack, rw);
+    bootstrap.record(stack_base, meta.stack_size, MemoryType::Stack, rw);
     cpu.map_ram(tls, PAGE_SIZE)?;
-    memory.record(tls, PAGE_SIZE, MemoryType::ThreadLocal, rw);
-    assert!(process_memory.set(memory).is_ok());
+    bootstrap.record(tls, PAGE_SIZE, MemoryType::ThreadLocal, rw);
+    assert!(process.set(bootstrap).is_ok());
 
     let mut state = ExecState::initial();
     state.pc = entry;
@@ -127,4 +141,24 @@ pub fn run(
     state.tpidrro_el0 = tls;
     state.x[1] = MAIN_THREAD_HANDLE;
     executable::run(cpu, state, capture, None, timeout, line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn main_stack_fits_below_tls_and_its_guard() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("main.npdm");
+        let mut meta = [0; 0x80];
+        meta[..4].copy_from_slice(b"META");
+        meta[0x0c] = 7;
+        let max = u32::try_from(STACK_REGION_SIZE - MAIN_STACK_TOP_OFFSET).unwrap();
+        for (size, accepted) in [(0, false), (max, true), (max + 1, false)] {
+            meta[0x1c..0x20].copy_from_slice(&size.to_le_bytes());
+            std::fs::write(&path, meta).unwrap();
+            assert_eq!(Metadata::read(directory.path()).is_ok(), accepted, "{size}");
+        }
+    }
 }

@@ -1,9 +1,12 @@
 #include "MainWindow.h"
 
+#include <QClipboard>
 #include <QDesktopServices>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QFrame>
+#include <QGuiApplication>
 #include <QKeySequence>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -12,6 +15,7 @@
 #include <QPalette>
 #include <QPixmap>
 #include <QPushButton>
+#include <QStringList>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -98,14 +102,14 @@ void MainWindow::buildUi() {
         QPushButton:focus { border-color: %5; }
         QPushButton:disabled { color: palette(mid); }
         QPushButton#openNro:enabled { color: %6; border-color: %5; }
-        QListWidget#output {
+        QFrame#outputPanel {
             background: %7;
             border: 1px solid %3;
             border-radius: 8px;
-            padding: 8px;
         }
-        QListWidget#output:focus { border-color: %5; }
+        QListWidget#output { background: transparent; border: none; }
         QListWidget#output::item { padding: 3px 4px; }
+        QPushButton#copyResults { padding: 4px 9px; }
     )").arg(dark ? "#23212b" : "#f4f2f7",
             dark ? "#302d39" : "#ffffff",
             dark ? "#494456" : "#d4cddd",
@@ -161,10 +165,31 @@ void MainWindow::buildUi() {
     outputLabel->setFont(labelFont);
     layout->addWidget(outputLabel);
 
-    m_logList = new QListWidget(central);
+    auto *outputPanel = new QFrame(central);
+    outputPanel->setObjectName("outputPanel");
+    auto *outputLayout = new QVBoxLayout(outputPanel);
+    outputLayout->setContentsMargins(8, 8, 8, 8);
+    outputLayout->setSpacing(6);
+
+    m_logList = new QListWidget(outputPanel);
     m_logList->setObjectName("output");
     m_logList->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    layout->addWidget(m_logList, /*stretch=*/1);
+    m_logList->setSelectionMode(QAbstractItemView::NoSelection);
+    m_logList->setFocusPolicy(Qt::NoFocus);
+    outputLayout->addWidget(m_logList, /*stretch=*/1);
+
+    m_copyButton = new QPushButton("copy results", outputPanel);
+    m_copyButton->setObjectName("copyResults");
+    m_copyButton->setEnabled(false);
+    connect(m_copyButton, &QPushButton::clicked, this, [this] {
+        QStringList lines;
+        lines.reserve(m_logList->count());
+        for (int row = 0; row < m_logList->count(); ++row)
+            lines.append(m_logList->item(row)->text());
+        QGuiApplication::clipboard()->setText(lines.join('\n'));
+    });
+    outputLayout->addWidget(m_copyButton, 0, Qt::AlignLeft);
+    layout->addWidget(outputPanel, /*stretch=*/1);
 
     setCentralWidget(central);
 }
@@ -172,6 +197,7 @@ void MainWindow::buildUi() {
 void MainWindow::setRunActive(bool active) {
     m_cpuButton->setEnabled(!active);
     m_gpuButton->setEnabled(!active);
+    m_copyButton->setEnabled(!active);
     m_nroButton->setEnabled(!active);
     m_openNroAction->setEnabled(!active);
     m_homebrewDemoAction->setEnabled(!active);

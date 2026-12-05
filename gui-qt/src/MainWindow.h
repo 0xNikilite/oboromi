@@ -30,6 +30,7 @@ private:
     QListWidget *m_logList = nullptr;
     QPushButton *m_cpuButton = nullptr;
     QPushButton *m_gpuButton = nullptr;
+    QPushButton *m_copyButton = nullptr;
 
     QPushButton *m_nroButton = nullptr;
     QAction *m_openNroAction = nullptr;

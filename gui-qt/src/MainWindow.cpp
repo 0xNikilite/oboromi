@@ -5,12 +5,12 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QKeySequence>
-#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenuBar>
 #include <QPalette>
+#include <QPixmap>
 #include <QPushButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -40,7 +40,7 @@ QColor colorForLine(const QString &line, const QPalette &palette) {
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     setWindowTitle("oboromi");
-    resize(1200, 800);
+    resize(880, 600);
 
     buildMenuBar();
     buildUi();
@@ -83,21 +83,62 @@ void MainWindow::buildMenuBar() {
 
 void MainWindow::buildUi() {
     auto *central = new QWidget(this);
-    auto *layout = new QVBoxLayout(central);
+    central->setObjectName("workspace");
+    const bool dark = palette().color(QPalette::Base).lightness() < 128;
+    central->setStyleSheet(QStringLiteral(R"(
+        QWidget#workspace { background: %1; }
+        QPushButton {
+            background: %2;
+            border: 1px solid %3;
+            border-radius: 7px;
+            padding: 8px 13px;
+        }
+        QPushButton:hover { background: %4; }
+        QPushButton:pressed { background: %3; }
+        QPushButton:focus { border-color: %5; }
+        QPushButton:disabled { color: palette(mid); }
+        QPushButton#openNro:enabled { color: %6; border-color: %5; }
+        QListWidget#output {
+            background: %7;
+            border: 1px solid %3;
+            border-radius: 8px;
+            padding: 8px;
+        }
+        QListWidget#output:focus { border-color: %5; }
+        QListWidget#output::item { padding: 3px 4px; }
+    )").arg(dark ? "#23212b" : "#f4f2f7",
+            dark ? "#302d39" : "#ffffff",
+            dark ? "#494456" : "#d4cddd",
+            dark ? "#3d374b" : "#ece7f4",
+            dark ? "#b29bd8" : "#7555a8",
+            dark ? "#eee2ff" : "#4e357c",
+            dark ? "#191820" : "#ffffff"));
 
+    auto *layout = new QVBoxLayout(central);
+    layout->setContentsMargins(22, 18, 22, 22);
+    layout->setSpacing(12);
+
+    auto *header = new QHBoxLayout;
+    header->setSpacing(12);
+    auto *mark = new QLabel(central);
+    const QPixmap logo(":/oboromi_logo.png");
+    const qreal scale = devicePixelRatioF();
+    auto icon = logo.scaled(qRound(40 * scale), qRound(40 * scale),
+                            Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    icon.setDevicePixelRatio(scale);
+    mark->setPixmap(icon);
+    header->addWidget(mark);
     auto *heading = new QLabel("oboromi", central);
     auto font = heading->font();
-    font.setPointSize(font.pointSize() + 8);
-    font.setBold(true);
+    font.setPixelSize(28);
+    font.setWeight(QFont::DemiBold);
     heading->setFont(font);
-    layout->addWidget(heading);
-
-    auto *separator = new QFrame(central);
-    separator->setFrameShape(QFrame::HLine);
-    separator->setFrameShadow(QFrame::Sunken);
-    layout->addWidget(separator);
+    header->addWidget(heading);
+    header->addStretch();
+    layout->addLayout(header);
 
     auto *buttons = new QHBoxLayout();
+    buttons->setSpacing(8);
     m_cpuButton = new QPushButton("Run CPU Tests", central);
     m_gpuButton = new QPushButton("Run GPU Tests", central);
     connect(m_cpuButton, &QPushButton::clicked, this, &MainWindow::onRunCpuTestsClicked);
@@ -105,6 +146,7 @@ void MainWindow::buildUi() {
     auto *textureButton = new QPushButton("Texture demo", central);
     connect(textureButton, &QPushButton::clicked, this, [this] { showTextureDemo(this); });
     m_nroButton = new QPushButton("Open NRO...", central);
+    m_nroButton->setObjectName("openNro");
     connect(m_nroButton, &QPushButton::clicked, this, &MainWindow::onOpenNro);
     buttons->addWidget(m_nroButton);
     buttons->addWidget(textureButton);
@@ -113,10 +155,14 @@ void MainWindow::buildUi() {
     buttons->addStretch();
     layout->addLayout(buttons);
 
-    auto *resultsLabel = new QLabel("Results:", central);
-    layout->addWidget(resultsLabel);
+    auto *outputLabel = new QLabel("Output", central);
+    auto labelFont = outputLabel->font();
+    labelFont.setWeight(QFont::DemiBold);
+    outputLabel->setFont(labelFont);
+    layout->addWidget(outputLabel);
 
     m_logList = new QListWidget(central);
+    m_logList->setObjectName("output");
     m_logList->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     layout->addWidget(m_logList, /*stretch=*/1);
 

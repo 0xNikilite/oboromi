@@ -1,8 +1,8 @@
-#include <QAbstractAnimation>
 #include <QApplication>
-#include <QGraphicsOpacityEffect>
+#include <QIcon>
+#include <QPainter>
 #include <QPixmap>
-#include <QPropertyAnimation>
+#include <QRadialGradient>
 #include <QSplashScreen>
 #include <QTimer>
 
@@ -10,96 +10,71 @@
 
 namespace {
 
-// same splash timing as the old egui frontend: 400ms in, 800ms hold, 400ms out.
-void showSplashThenMainWindow(QApplication &app) {
-    (void)app;
-    QPixmap logo(":/oboromi_logo.png");
+constexpr auto logoPath = ":/oboromi_logo.png";
 
-    auto *splash = new QSplashScreen(logo);
-    splash->setWindowFlag(Qt::WindowStaysOnTopHint);
+QPixmap splashPixmap(qreal scale) {
+    constexpr int width = 480;
+    constexpr int height = 320;
+    QPixmap card(qRound(width * scale), qRound(height * scale));
+    card.setDevicePixelRatio(scale);
+    card.fill(QColor("#16141d"));
 
-    auto *effect = new QGraphicsOpacityEffect(splash);
-    splash->setGraphicsEffect(effect);
-    effect->setOpacity(0.0);
+    QPainter painter(&card);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
 
-    splash->showMessage(
-        "Experimental\n"
-        "This is an experimental foundation for Switch 2 emulation.\n"
-        "NRO homebrew diagnostics are available. Commercial games do not boot yet.",
-        Qt::AlignHCenter | Qt::AlignBottom, QColor(180, 180, 180));
+    QRadialGradient glow(QPointF(width / 2.0, 100), 200);
+    glow.setColorAt(0, QColor("#5e4d76"));
+    glow.setColorAt(0.55, QColor("#322b45"));
+    glow.setColorAt(1, QColor("#16141d"));
+    painter.fillRect(QRect(0, 0, width, height), glow);
+    painter.setPen(QColor("#514760"));
+    painter.drawRect(QRect(0, 0, width - 1, height - 1));
+
+    const QPixmap logo(logoPath);
+    const QSize logoSize = logo.size().scaled(172, 172, Qt::KeepAspectRatio);
+    const QRect logoRect(QPoint((width - logoSize.width()) / 2, 34), logoSize);
+    painter.drawPixmap(logoRect, logo);
+
+    auto font = QApplication::font();
+    font.setPixelSize(34);
+    font.setWeight(QFont::DemiBold);
+    painter.setFont(font);
+    painter.setPen(QColor("#f5f0ff"));
+    painter.drawText(QRect(0, 218, width, 42), Qt::AlignCenter, "oboromi");
+
+    font.setPixelSize(14);
+    font.setWeight(QFont::Normal);
+    painter.setFont(font);
+    painter.setPen(QColor("#c1b6d0"));
+    painter.drawText(QRect(0, 269, width, 22), Qt::AlignCenter, "Switch 2 emulator");
+
+    painter.end();
+    return card;
+}
+
+void showSplashThenMainWindow() {
+    auto *splash = new QSplashScreen(splashPixmap(qApp->devicePixelRatio()));
     splash->show();
 
-    auto *fadeIn = new QPropertyAnimation(effect, "opacity", splash);
-    fadeIn->setDuration(400);
-    fadeIn->setStartValue(0.0);
-    fadeIn->setEndValue(1.0);
-
-    auto *fadeOut = new QPropertyAnimation(effect, "opacity", splash);
-    fadeOut->setDuration(400);
-    fadeOut->setStartValue(1.0);
-    fadeOut->setEndValue(0.0);
-
-    auto *window = new MainWindow();
+    auto *window = new MainWindow;
     window->setAttribute(Qt::WA_DeleteOnClose);
-
-    QObject::connect(fadeOut, &QPropertyAnimation::finished, splash, [splash, window] {
-        splash->close();
-        splash->deleteLater();
+    QTimer::singleShot(650, window, [splash, window] {
         window->show();
+        splash->finish(window);
+        splash->deleteLater();
     });
-
-    QObject::connect(fadeIn, &QPropertyAnimation::finished, splash, [fadeOut] {
-        QTimer::singleShot(800, fadeOut, [fadeOut] {
-            fadeOut->start(QAbstractAnimation::DeleteWhenStopped);
-        });
-    });
-
-    fadeIn->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 } // namespace
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
-
-    // flat classic menubar, no rounded windows11 hover. rest of the app
-    // keeps the native style.
-    app.setStyleSheet(R"(
-        QMenuBar {
-            background: #1f1f1f;
-        }
-        QMenuBar::item {
-            background: transparent;
-            border-radius: 0px;
-            padding: 4px 10px;
-        }
-        QMenuBar::item:selected {
-            background: #3a3a3a;
-        }
-        QMenuBar::item:pressed {
-            background: #454545;
-        }
-        QMenu {
-            background: #242424;
-            border: 1px solid #383838;
-        }
-        QMenu::item {
-            padding: 6px 28px;
-        }
-        QMenu::item:selected {
-            background: #3a3a3a;
-        }
-        QMenu::separator {
-            height: 1px;
-            background: #383838;
-            margin: 4px 8px;
-        }
-    )");
-
     app.setApplicationName("oboromi");
     app.setOrganizationName("Nikilite");
+    app.setWindowIcon(QIcon(logoPath));
 
-    showSplashThenMainWindow(app);
+    showSplashThenMainWindow();
 
     return app.exec();
 }

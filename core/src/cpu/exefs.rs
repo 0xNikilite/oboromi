@@ -102,7 +102,7 @@ pub fn run(
 
     let capture = DebugCapture::default();
     let process = Arc::new(OnceLock::new());
-    let mut cpu = CpuManager::for_exefs(capture.clone(), process.clone())?;
+    let mut cpu = CpuManager::for_exefs(capture.clone(), process.clone(), meta.address_limit)?;
     let bootstrap = Process::new(
         meta.address_limit,
         meta.main_priority,

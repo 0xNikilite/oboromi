@@ -264,6 +264,93 @@ fn exefs_alias_mapping_keeps_existing_pages_and_unmaps_a_subrange() -> Result<()
 }
 
 #[test]
+fn exefs_remaps_sdk_bss_into_the_stack_region() -> Result<(), BackendError> {
+    #[rustfmt::skip]
+    let main = [
+        // Write to BSS, then borrow that page at the base of the stack region.
+        0xd2a2_0013, 0x9140_0e73, 0xb261_1ff4, 0xd282_0015, 0x5280_0a36, 0xb900_0276,
+        0xaa14_03e0, 0xaa13_03e1, 0xaa15_03e2, 0xd400_0081, 0x3500_0320, 0xb940_0283,
+        0x6b16_007f, 0x5400_02c1,
+        // The source is reported locked and has no access permissions.
+        0xd101_03ff, 0x9100_03e0, 0xaa13_03e2, 0xd400_00c1, 0x3500_0220, 0xb940_17e3,
+        0x7100_047f, 0x5400_01c1, 0xb940_1be3, 0x3500_0183,
+        // Write through the stack mapping, unmap it, and read the value from BSS.
+        0x5280_0e56, 0xb900_0296, 0xaa14_03e0, 0xaa13_03e1, 0xaa15_03e2, 0xd400_00a1,
+        0x3500_00a0, 0xb940_0263, 0x6b16_007f, 0x5400_0041, EXIT_PROCESS, 0xd420_0020,
+    ];
+    let directory = tempfile::tempdir()?;
+    write_npdm(directory.path(), 7)?;
+    fs::write(directory.path().join("main"), image(&main, false))?;
+    assert_eq!(
+        run_exefs(directory.path())?.last().unwrap(),
+        "Guest exited via svcExitProcess."
+    );
+    Ok(())
+}
+
+#[test]
+fn exefs_thread_stays_suspended_until_start_and_gets_distinct_tls() -> Result<(), BackendError> {
+    #[rustfmt::skip]
+    let main = [
+        // Record main TLS, allocate heap as shared memory and child stack, then create a thread.
+        0xd53b_d073, 0xd2a0_0401, 0xd400_0021, 0xb500_05e0, 0xaa01_03f4, 0x1000_05c1,
+        0xaa14_03e2, 0x9140_0a83, 0xd280_0384, 0xd280_0025, 0xd400_0101, 0xb500_04e0,
+        0xaa01_03f5,
+        // Wait before StartThread and confirm the child has not executed yet.
+        0x5290_0009, 0x7100_0529, 0x54ff_ffe1, 0x88df_fe89, 0x3500_0429,
+        // Start the thread, wait for its signal, and verify distinct ThreadLocal storage.
+        0xaa15_03e0, 0xd400_0121, 0xb500_03c0, 0x88df_fe89, 0x34ff_ffe9, 0xf940_0696,
+        0xeb13_02df, 0x5400_0320, 0xf940_02c9, 0xf101_093f, 0x5400_02c1, 0xf940_0a89,
+        0xf100_093f, 0x5400_0261, 0xd100_c3ff, 0x9100_03e0, 0xaa16_03e2, 0xd400_00c1,
+        0xb500_01c0, 0xb940_13e9, 0x7100_313f, 0x5400_0161, 0xb940_1be9, 0x7100_0d3f,
+        0x5400_0101,
+        // A second StartThread must fail, and closing the thread handle must succeed.
+        0xaa15_03e0, 0xd400_0121, 0xb400_00a0, 0xaa15_03e0, 0xd400_02c1, 0xb500_0040,
+        EXIT_PROCESS, 0xd420_0020,
+        // Child thread entry: write to its own TLS, query its thread ID, and signal main.
+        0xd100_43ff, 0xf900_03e0, 0xd53b_d069, 0xd280_084a, 0xf900_012a, 0xf940_03e0,
+        0xf900_0409, 0xaa00_03f3, 0x128f_ffe1, 0xd400_04a1, 0xb500_00a0, 0xf900_0a61,
+        0x5280_002a, 0x889f_fe6a, 0x1400_0000, 0xd420_0040,
+    ];
+    let directory = tempfile::tempdir()?;
+    write_npdm(directory.path(), 7)?;
+    fs::write(directory.path().join("main"), image(&main, false))?;
+    assert_eq!(
+        run_exefs(directory.path())?.last().unwrap(),
+        "Guest exited via svcExitProcess."
+    );
+    Ok(())
+}
+
+#[test]
+fn exefs_thread_keeps_its_id_after_close_and_releases_tls_on_exit() -> Result<(), BackendError> {
+    #[rustfmt::skip]
+    let main = [
+        // Create the child on core 0, pin it to core 1, start it and close its handle.
+        0xd2a0_0401, 0xd400_0021, 0x3500_0460, 0xaa01_03f4, 0x1000_0441, 0xaa14_03e2,
+        0x9140_0a83, 0x5280_0384, 0x5280_0005, 0xd400_0101, 0x3500_0360, 0x2a01_03f5,
+        0x2a15_03e0, 0x5280_0021, 0xd280_0042, 0xd400_01e1, 0x3500_02a0, 0x2a15_03e0,
+        0xd400_0121, 0x3500_0240, 0x2a15_03e0, 0xd400_02c1, 0x3500_01e0,
+        // Unblock the child and wait until its TLS address is unmapped.
+        0x5280_0028, 0x889f_fe88, 0x9100_1289, 0x88df_fd28, 0x34ff_ffc8, 0xf940_0696,
+        0xd101_03ff, 0x9100_03e0, 0xaa16_03e2, 0xd400_00c1, 0x3500_0080, 0xb940_13e8,
+        0x35ff_ff68, EXIT_PROCESS, 0xd420_0020,
+        // The child checks CURRENT_THREAD after close, publishes its TLS address, and exits.
+        0xaa00_03f3, 0x88df_fe68, 0x34ff_ffe8, 0x128f_ffe1, 0xd400_04a1, 0x3500_0120,
+        0xf100_083f, 0x5400_00e1, 0xd53b_d069, 0xf900_0669, 0x9100_1269, 0x5280_0028,
+        0x889f_fd28, 0xd400_0141, 0xd420_0040,
+    ];
+    let directory = tempfile::tempdir()?;
+    write_npdm(directory.path(), 7)?;
+    fs::write(directory.path().join("main"), image(&main, false))?;
+    assert_eq!(
+        run_exefs(directory.path())?.last().unwrap(),
+        "Guest exited via svcExitProcess."
+    );
+    Ok(())
+}
+
+#[test]
 fn exefs_accepts_main_alone_and_rejects_missing_loader_or_32_bit_metadata()
 -> Result<(), BackendError> {
     let directory = tempfile::tempdir()?;

@@ -4,10 +4,12 @@ mod ipc;
 
 use super::cpu_manager::MEMORY_SIZE;
 use rapid_arm_emu::{
+    Affinity, CoreId, PausedTask, TaskHandle, TaskOptions,
     address_space::{AddrSpace, MemProt, PAGE_SIZE, PageNumber, Sharing},
-    handler::TaskMutator,
+    handler::{TaskCtx, TaskMutator},
 };
 use std::{
+    collections::HashMap,
     num::NonZero,
     sync::{Arc, Mutex},
 };
@@ -18,6 +20,7 @@ pub(super) const STACK_REGION_SIZE: u64 = 2 << 30;
 pub(super) const MAIN_STACK_TOP_OFFSET: u64 = 2 * PAGE_SIZE;
 const CURRENT_THREAD: u32 = 0xffff_8000;
 const CURRENT_PROCESS: u32 = 0xffff_8001;
+const IDEAL_CORE_USE_PROCESS: i32 = -2;
 
 const fn kernel_error(description: u64) -> u64 {
     (description << 9) | 1
@@ -27,8 +30,11 @@ const NOT_IMPLEMENTED: u64 = kernel_error(33);
 const INVALID_SIZE: u64 = kernel_error(101);
 const INVALID_ADDRESS: u64 = kernel_error(102);
 const OUT_OF_MEMORY: u64 = kernel_error(104);
+pub(super) const OUT_OF_HANDLES: u64 = kernel_error(105);
 const INVALID_MEMORY_REGION: u64 = kernel_error(110);
 const OUT_OF_ADDRESS_SPACE: u64 = kernel_error(112);
+const INVALID_PRIORITY: u64 = kernel_error(112);
+const INVALID_PROCESSOR_ID: u64 = kernel_error(113);
 const INVALID_HANDLE: u64 = kernel_error(114);
 const INVALID_POINTER: u64 = kernel_error(115);
 const INVALID_COMBINATION: u64 = kernel_error(116);
@@ -52,6 +58,7 @@ struct Region {
     size: u64,
     kind: MemoryType,
     permissions: MemProt,
+    borrowed: bool,
 }
 
 impl Region {
@@ -64,6 +71,7 @@ impl Region {
         bytes[..8].copy_from_slice(&self.start.to_le_bytes());
         bytes[8..16].copy_from_slice(&self.size.to_le_bytes());
         bytes[16..20].copy_from_slice(&(self.kind as u32).to_le_bytes());
+        bytes[20..24].copy_from_slice(&u32::from(self.borrowed).to_le_bytes());
         bytes[24..28].copy_from_slice(&u32::from(self.permissions.bits()).to_le_bytes());
         bytes
     }
@@ -74,6 +82,66 @@ impl Region {
             size,
             kind: MemoryType::Normal,
             permissions: MemProt::READ | MemProt::WRITE,
+            borrowed: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StackAlias {
+    src: u64,
+    dst: u64,
+    size: u64,
+}
+
+enum ThreadState {
+    Created(PausedTask),
+    Started(TaskHandle),
+    Exited,
+}
+
+impl ThreadState {
+    fn task(&self) -> Option<&TaskHandle> {
+        match self {
+            Self::Created(paused) => Some(paused.task()),
+            Self::Started(task) => Some(task),
+            Self::Exited => None,
+        }
+    }
+}
+
+struct ThreadEntry {
+    id: u64,
+    priority: u8,
+    tls: u64,
+    handle_open: bool,
+    ideal_core: Option<CoreId>,
+    state: ThreadState,
+}
+
+struct ThreadTable {
+    next_id: u64,
+    main_handle_open: bool,
+    entries: HashMap<u32, ThreadEntry>,
+}
+
+impl Default for ThreadTable {
+    fn default() -> Self {
+        Self {
+            next_id: 2,
+            main_handle_open: true,
+            entries: HashMap::new(),
+        }
+    }
+}
+
+impl Drop for ThreadTable {
+    fn drop(&mut self) {
+        for (_, entry) in self.entries.drain() {
+            if let ThreadState::Created(paused) = entry.state {
+                // PausedTask resumes on drop unless the task has already ended.
+                let _ = paused.task().kill(0);
+            }
         }
     }
 }
@@ -81,6 +149,8 @@ impl Region {
 pub(super) struct Process {
     limit: u64,
     regions: Arc<Mutex<Vec<Region>>>,
+    stack_aliases: Arc<Mutex<Vec<StackAlias>>>,
+    threads: Mutex<ThreadTable>,
     entropy: [u64; 4],
     main_priority: u8,
     system_resource_size: u64,
@@ -100,6 +170,8 @@ impl Process {
         Ok(Self {
             limit,
             regions: Arc::default(),
+            stack_aliases: Arc::default(),
+            threads: Mutex::default(),
             entropy,
             main_priority,
             system_resource_size,
@@ -146,6 +218,7 @@ impl Process {
             size,
             kind,
             permissions,
+            borrowed: false,
         });
     }
 
@@ -156,6 +229,7 @@ impl Process {
                 size: self.limit.wrapping_neg(),
                 kind: MemoryType::Inaccessible,
                 permissions: MemProt::NONE,
+                borrowed: false,
             };
         }
         let regions = self.regions.lock().unwrap();
@@ -178,7 +252,120 @@ impl Process {
             size: end - start,
             kind: MemoryType::Unmapped,
             permissions: MemProt::NONE,
+            borrowed: false,
         }
+    }
+
+    async fn stack_alias(
+        &self,
+        space: &AddrSpace,
+        alias: StackAlias,
+        map: bool,
+    ) -> Result<(), u64> {
+        let StackAlias { src, dst, size } = alias;
+        if !src.is_multiple_of(PAGE_SIZE) || !dst.is_multiple_of(PAGE_SIZE) {
+            return Err(INVALID_ADDRESS);
+        }
+        let Some(count) = NonZero::new(size / PAGE_SIZE).filter(|_| size.is_multiple_of(PAGE_SIZE))
+        else {
+            return Err(INVALID_SIZE);
+        };
+        let src_end = src.checked_add(size).ok_or(INVALID_MEMORY_REGION)?;
+        let dst_end = dst.checked_add(size).ok_or(INVALID_MEMORY_REGION)?;
+        let stack_base = self.limit - STACK_REGION_SIZE;
+        if src_end > stack_base || dst < stack_base || dst_end > self.limit - MAIN_STACK_TOP_OFFSET
+        {
+            return Err(INVALID_MEMORY_REGION);
+        }
+        let regions = self.regions.clone();
+        let aliases = self.stack_aliases.clone();
+        space
+            .modify(move |space| {
+                let mut regions = regions.lock().unwrap();
+                let mut aliases = aliases.lock().unwrap();
+                let src_page = PageNumber::from_vaddr(src);
+                let dst_page = PageNumber::from_vaddr(dst);
+                let source_index = regions.partition_point(|region| region.end() <= src);
+                let Some(source) = regions.get(source_index).copied() else {
+                    return Err(INVALID_STATE);
+                };
+                let rw = MemProt::READ | MemProt::WRITE;
+                if map {
+                    if source.kind != MemoryType::CodeMutable
+                        || source.permissions != rw
+                        || src < source.start
+                        || src_end > source.end()
+                    {
+                        return Err(INVALID_STATE);
+                    }
+                    let dst_index = regions.partition_point(|region| region.end() <= dst);
+                    if regions
+                        .get(dst_index)
+                        .is_some_and(|region| region.start < dst_end)
+                        || !space.move_private_pages(src_page, dst_page, count)
+                    {
+                        return Err(INVALID_STATE);
+                    }
+                    regions.insert(
+                        dst_index,
+                        Region {
+                            start: dst,
+                            size,
+                            kind: MemoryType::Stack,
+                            permissions: rw,
+                            borrowed: false,
+                        },
+                    );
+                    let before = (source.start < src).then(|| Region {
+                        size: src - source.start,
+                        ..source
+                    });
+                    let after = (src_end < source.end()).then(|| Region {
+                        start: src_end,
+                        size: source.end() - src_end,
+                        ..source
+                    });
+                    let borrowed = Region {
+                        start: src,
+                        size,
+                        permissions: MemProt::NONE,
+                        borrowed: true,
+                        ..source
+                    };
+                    regions.splice(
+                        source_index..=source_index,
+                        before.into_iter().chain([borrowed]).chain(after),
+                    );
+                    aliases.push(alias);
+                } else {
+                    let Some(index) = aliases.iter().position(|active| *active == alias) else {
+                        return Err(INVALID_STATE);
+                    };
+                    let dst_index = regions.partition_point(|region| region.end() <= dst);
+                    if !space.move_private_pages(dst_page, src_page, count) {
+                        return Err(INVALID_STATE);
+                    }
+                    aliases.swap_remove(index);
+                    regions.remove(dst_index);
+                    regions[source_index].permissions = rw;
+                    regions[source_index].borrowed = false;
+                    let same =
+                        |region: &Region| region.kind == source.kind && region.permissions == rw;
+                    let mut index = source_index;
+                    if index > 0 && regions[index - 1].end() == src && same(&regions[index - 1]) {
+                        regions[index - 1].size += regions.remove(index).size;
+                        index -= 1;
+                    }
+                    if regions
+                        .get(index + 1)
+                        .is_some_and(|next| next.start == src_end && same(next))
+                    {
+                        regions[index].size += regions.remove(index + 1).size;
+                    }
+                }
+                Ok(())
+            })
+            .await
     }
 
     async fn query_memory(&self, task: &mut TaskMutator<'_>, output: u64, address: u64) -> u64 {
@@ -208,7 +395,7 @@ impl Process {
                 let old_size = current.map_or(0, |region| region.size);
                 let used: u64 = regions
                     .iter()
-                    .filter(|region| region.start != base)
+                    .filter(|region| region.start != base && !region.borrowed)
                     .map(|region| region.size)
                     .sum();
                 if size > MEMORY_SIZE.saturating_sub(used) {
@@ -293,7 +480,11 @@ impl Process {
                 if cursor < end {
                     gaps.push(cursor..end);
                 }
-                let used: u64 = regions.iter().map(|region| region.size).sum();
+                let used: u64 = regions
+                    .iter()
+                    .filter(|region| !region.borrowed)
+                    .map(|region| region.size)
+                    .sum();
                 let added: u64 = gaps.iter().map(|gap| gap.end - gap.start).sum();
                 if added > MEMORY_SIZE.saturating_sub(used) {
                     return Err(OUT_OF_MEMORY);
@@ -351,6 +542,7 @@ impl Process {
                 .lock()
                 .unwrap()
                 .iter()
+                .filter(|region| !region.borrowed)
                 .map(|region| region.size)
                 .sum()),
             12 => Ok(0),
@@ -366,25 +558,357 @@ impl Process {
         }
     }
 
+    async fn allocate_tls(&self, space: &AddrSpace) -> Result<u64, u64> {
+        let stack_base = self.limit - STACK_REGION_SIZE;
+        let tls_limit = self.limit - MAIN_STACK_TOP_OFFSET;
+        let regions = self.regions.clone();
+        space
+            .modify(move |space| {
+                let mut regions = regions.lock().unwrap();
+                let used: u64 = regions
+                    .iter()
+                    .filter(|region| !region.borrowed)
+                    .map(|region| region.size)
+                    .sum();
+                if PAGE_SIZE > MEMORY_SIZE.saturating_sub(used) {
+                    return Err(OUT_OF_MEMORY);
+                }
+
+                let mut candidate = tls_limit - PAGE_SIZE;
+                let mut insert_at = regions.partition_point(|region| region.start < tls_limit);
+                for region in regions[..insert_at].iter().rev() {
+                    if region.end() <= candidate {
+                        break;
+                    }
+                    if region.start < stack_base + PAGE_SIZE {
+                        return Err(OUT_OF_MEMORY);
+                    }
+                    candidate = candidate.min(region.start - PAGE_SIZE);
+                    insert_at -= 1;
+                }
+                if candidate < stack_base {
+                    return Err(OUT_OF_MEMORY);
+                }
+
+                let rw = MemProt::READ | MemProt::WRITE;
+                space
+                    .map(
+                        PageNumber::from_vaddr(candidate),
+                        NonZero::new(1).unwrap(),
+                        rw,
+                        Sharing::PrivateLazy,
+                    )
+                    .map_err(|_| OUT_OF_MEMORY)?;
+                regions.insert(
+                    insert_at,
+                    Region {
+                        start: candidate,
+                        size: PAGE_SIZE,
+                        kind: MemoryType::ThreadLocal,
+                        permissions: rw,
+                        borrowed: false,
+                    },
+                );
+                Ok(candidate)
+            })
+            .await
+    }
+
+    async fn release_tls(&self, space: &AddrSpace, tls: u64) {
+        let regions = self.regions.clone();
+        space
+            .modify(move |space| {
+                let _ = space.unmap(PageNumber::from_vaddr(tls), NonZero::new(1).unwrap());
+                let mut regions = regions.lock().unwrap();
+                if let Some(index) = regions.iter().position(|region| region.start == tls) {
+                    regions.remove(index);
+                }
+            })
+            .await;
+    }
+
+    async fn create_thread(
+        &self,
+        ctx: &TaskCtx<'_>,
+        task: &mut TaskMutator<'_>,
+        entry: u64,
+        arg: u64,
+        stack_top: u64,
+        priority: i32,
+        processor_id: i32,
+    ) -> Result<u32, u64> {
+        let priority = u8::try_from(priority)
+            .ok()
+            .filter(|&value| value <= 63)
+            .ok_or(INVALID_PRIORITY)?;
+        let core_count = ctx.cpu().core_count();
+        let affinity = if processor_id == IDEAL_CORE_USE_PROCESS {
+            Affinity::Any
+        } else if let Ok(core) = usize::try_from(processor_id)
+            && let Some(core_id) = CoreId::new(core).filter(|id| id.index() < core_count.get())
+        {
+            Affinity::Pinned(core_id)
+        } else {
+            return Err(INVALID_PROCESSOR_ID);
+        };
+
+        let handle = self.ipc.allocate_external_handle().ok_or(OUT_OF_HANDLES)?;
+        let tls = match self.allocate_tls(ctx.process().addr_space()).await {
+            Ok(tls) => tls,
+            Err(error) => {
+                self.ipc.release_external_handle();
+                return Err(error);
+            }
+        };
+
+        let pauth_keys = task.with_state(|state| state.pauth_keys);
+        let options = TaskOptions {
+            affinity,
+            ..TaskOptions::default()
+        };
+        let paused = match ctx.process().spawn_task_paused(options, move |state| {
+            state.pc = entry;
+            state.sp = stack_top;
+            state.tpidrro_el0 = tls;
+            state.x[0] = arg;
+            state.pauth_keys = pauth_keys;
+        }) {
+            Ok(paused) => paused,
+            Err(_) => {
+                self.release_tls(ctx.process().addr_space(), tls).await;
+                self.ipc.release_external_handle();
+                return Err(INVALID_STATE);
+            }
+        };
+
+        let mut threads = self.threads.lock().unwrap();
+        let id = threads.next_id;
+        threads.next_id += 1;
+        threads.entries.insert(
+            handle,
+            ThreadEntry {
+                id,
+                priority,
+                tls,
+                handle_open: true,
+                ideal_core: match affinity {
+                    Affinity::Pinned(core) => Some(core),
+                    Affinity::Any => None,
+                },
+                state: ThreadState::Created(paused),
+            },
+        );
+        Ok(handle)
+    }
+
+    fn start_thread(&self, handle: u32) -> u64 {
+        let mut threads = self.threads.lock().unwrap();
+        let main_handle_open = threads.main_handle_open;
+        let Some(entry) = threads
+            .entries
+            .get_mut(&handle)
+            .filter(|entry| entry.handle_open)
+        else {
+            return if handle == MAIN_THREAD_HANDLE as u32 && main_handle_open {
+                INVALID_STATE
+            } else {
+                INVALID_HANDLE
+            };
+        };
+        let placeholder = ThreadState::Started(match &entry.state {
+            ThreadState::Created(paused) => paused.task().clone(),
+            ThreadState::Started(_) | ThreadState::Exited => return INVALID_STATE,
+        });
+        let ThreadState::Created(paused) = std::mem::replace(&mut entry.state, placeholder) else {
+            unreachable!();
+        };
+        drop(threads);
+        let _ = paused.resume();
+        0
+    }
+
+    fn thread_info(&self, ctx: &TaskCtx<'_>, handle: u32) -> Option<(u64, u8)> {
+        let threads = self.threads.lock().unwrap();
+        if handle == CURRENT_THREAD {
+            return Some(
+                threads
+                    .entries
+                    .values()
+                    .find(|entry| entry.state.task() == Some(ctx.task()))
+                    .map_or((1, self.main_priority), |entry| (entry.id, entry.priority)),
+            );
+        }
+        if handle == MAIN_THREAD_HANDLE as u32 {
+            return threads.main_handle_open.then_some((1, self.main_priority));
+        }
+        threads
+            .entries
+            .get(&handle)
+            .filter(|entry| entry.handle_open)
+            .map(|entry| (entry.id, entry.priority))
+    }
+
+    fn set_thread_core_mask(&self, handle: u32, ideal: i32, mask: u64) -> u64 {
+        let mut threads = self.threads.lock().unwrap();
+        let Some(entry) = threads
+            .entries
+            .get_mut(&handle)
+            .filter(|entry| entry.handle_open)
+        else {
+            return INVALID_HANDLE;
+        };
+        let Some(task) = entry.state.task() else {
+            return INVALID_STATE;
+        };
+        let count = task.cpu().core_count().get();
+        let (ideal, mask) = if ideal == IDEAL_CORE_USE_PROCESS {
+            (0, 1)
+        } else {
+            (ideal, mask)
+        };
+        if mask == 0 {
+            return INVALID_COMBINATION;
+        }
+        if mask.checked_shr(count as u32).unwrap_or(0) != 0 {
+            return INVALID_PROCESSOR_ID;
+        }
+        let core = CoreId::new(mask.trailing_zeros() as usize).unwrap();
+        let preferred = match ideal {
+            -1 => None,
+            -3 => entry.ideal_core,
+            index if index >= 0 && (index as usize) < count => CoreId::new(index as usize),
+            _ => return INVALID_PROCESSOR_ID,
+        };
+        if preferred.is_some_and(|id| mask & (1 << id.index()) == 0) {
+            return INVALID_COMBINATION;
+        }
+        if !mask.is_power_of_two() {
+            return NOT_IMPLEMENTED;
+        }
+        if task
+            .set_options(TaskOptions {
+                affinity: Affinity::Pinned(core),
+                ..TaskOptions::default()
+            })
+            .is_err()
+        {
+            return INVALID_STATE;
+        }
+        entry.ideal_core = preferred;
+        0
+    }
+
+    fn close_thread_handle(&self, handle: u32) -> Result<Option<ThreadEntry>, u64> {
+        let mut threads = self.threads.lock().unwrap();
+        if handle == MAIN_THREAD_HANDLE as u32 {
+            if std::mem::take(&mut threads.main_handle_open) {
+                return Ok(None);
+            }
+            return Err(INVALID_HANDLE);
+        }
+        let Some(entry) = threads.entries.get_mut(&handle) else {
+            return Err(INVALID_HANDLE);
+        };
+        if !std::mem::take(&mut entry.handle_open) {
+            return Err(INVALID_HANDLE);
+        }
+        if matches!(entry.state, ThreadState::Started(_)) {
+            Ok(None)
+        } else {
+            Ok(threads.entries.remove(&handle))
+        }
+    }
+
+    async fn close_handle(&self, space: &AddrSpace, handle: u32) -> u64 {
+        match self.close_thread_handle(handle) {
+            Ok(entry) => {
+                if handle != MAIN_THREAD_HANDLE as u32 {
+                    self.ipc.release_external_handle();
+                }
+                if let Some(ThreadEntry {
+                    state: ThreadState::Created(paused),
+                    tls,
+                    ..
+                }) = entry
+                {
+                    let _ = paused.task().kill(0);
+                    drop(paused);
+                    self.release_tls(space, tls).await;
+                }
+                0
+            }
+            Err(_) => self.ipc.close(handle),
+        }
+    }
+
+    fn retire_thread(&self, task: &TaskHandle) -> Option<u64> {
+        let mut threads = self.threads.lock().unwrap();
+        let (&handle, entry) = threads
+            .entries
+            .iter_mut()
+            .find(|(_, entry)| entry.state.task() == Some(task))?;
+        entry.state = ThreadState::Exited;
+        let tls = entry.tls;
+        if !entry.handle_open {
+            threads.entries.remove(&handle);
+        }
+        Some(tls)
+    }
+
     pub(super) async fn handle_svc(
         &self,
         id: u32,
-        space: &AddrSpace,
+        ctx: &TaskCtx<'_>,
         task: &mut TaskMutator<'_>,
     ) -> bool {
-        let [x0, x1, x2, x3] = task.with_state(|state| state.x[..4].try_into().unwrap());
-        let main_thread =
-            matches!(x1 as u32, CURRENT_THREAD) || x1 as u32 == MAIN_THREAD_HANDLE as u32;
+        let space = ctx.process().addr_space();
+        let [x0, x1, x2, x3, x4, x5] = task.with_state(|state| state.x[..6].try_into().unwrap());
         let (result, value) = match id {
             0x01 => match self.resize_heap(space, x1).await {
                 Ok(base) => (0, base),
                 Err(result) => (result, 0),
             },
+            0x04 | 0x05 => (
+                self.stack_alias(
+                    space,
+                    StackAlias {
+                        dst: x0,
+                        src: x1,
+                        size: x2,
+                    },
+                    id == 0x04,
+                )
+                .await
+                .err()
+                .unwrap_or(0),
+                0,
+            ),
             0x06 => (self.query_memory(task, x0, x2).await, 0),
-            0x0c if main_thread => (0, u64::from(self.main_priority)),
-            0x25 if main_thread => (0, 1),
-            0x0c | 0x25 => (INVALID_HANDLE, 0),
-            0x16 => (self.ipc.close(x0 as u32), 0),
+            0x08 => match self
+                .create_thread(ctx, task, x1, x2, x3, x4 as i32, x5 as i32)
+                .await
+            {
+                Ok(handle) => (0, u64::from(handle)),
+                Err(result) => (result, 0),
+            },
+            0x09 => (self.start_thread(x0 as u32), 0),
+            0x0a => {
+                if let Some(tls) = self.retire_thread(ctx.task()) {
+                    self.release_tls(space, tls).await;
+                }
+                task.exit_task(0).await;
+            }
+            0x0c => match self.thread_info(ctx, x1 as u32) {
+                Some((_, priority)) => (0, u64::from(priority)),
+                None => (INVALID_HANDLE, 0),
+            },
+            0x0f => (self.set_thread_core_mask(x0 as u32, x1 as i32, x2), 0),
+            0x25 => match self.thread_info(ctx, x1 as u32) {
+                Some((id, _)) => (0, id),
+                None => (INVALID_HANDLE, 0),
+            },
+            0x12 | 0x17 => (self.ipc.clear_event(x0 as u32, id == 0x17), 0),
+            0x16 => (self.close_handle(space, x0 as u32).await, 0),
             0x1f => match self.ipc.connect(task, x1).await {
                 Ok(handle) => (0, u64::from(handle)),
                 Err(result) => (result, 0),
@@ -405,7 +929,10 @@ impl Process {
         };
         task.with_state(|state| {
             state.x[0] = result;
-            if !matches!(id, 0x16 | 0x21 | 0x2c | 0x2d) {
+            if !matches!(
+                id,
+                0x04 | 0x05 | 0x09 | 0x0f | 0x12 | 0x16 | 0x17 | 0x21 | 0x2c | 0x2d
+            ) {
                 state.x[1] = value;
             }
         });

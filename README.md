@@ -24,13 +24,14 @@ games don't boot yet.
 
 you can click the map for a closer look at Switch 2 CPU instructions, shaders and Horizon services.
 
-- **CPU and homebrew.** In a local build of [rapid][rapid], [OunceShell][ounceshell]
-  gets past NEON `DUP` and stops at a vector store. Floating-point, more NEON
-  instructions and commercial game loading are still missing, but we will get there.
+- **CPU and homebrew.** [rapid][rapid] runs the bundled NRO demo. The extracted
+  ExeFS of Nintendo Switch 2 Welcome Tour reaches `svcWaitSynchronization`.
+  Floating-point arithmetic and more NEON instructions are still missing.
 - **GPU.** Texture copies work in the demo. To draw a game frame, oboromi still
   needs to handle the game's GPU commands and translate its shaders.
-- **Horizon.** IPC header parsing is in place. Kernel calls and services for
-  input, audio and storage are still missing.
+- **Horizon.** The ExeFS runner handles early service calls, stack mappings and
+  basic thread creation. Wait synchronization and services for input, audio and
+  storage are still missing.
 
 ### try it
 
@@ -44,7 +45,6 @@ you can click the map for a closer look at Switch 2 CPU instructions, shaders an
 [progress]: https://0xnikilite.github.io/oboromi/
 [progress-map]: https://0xnikilite.github.io/oboromi/status.svg
 [rapid]: https://codeberg.org/Nikilite/rapid-arm-emu
-[ounceshell]: https://github.com/ouncebrew/kaihen/releases/tag/20261127.1
 
 ## repository
 

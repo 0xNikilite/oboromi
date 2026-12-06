@@ -1,12 +1,12 @@
 //! A64 tasks running in a shared guest address space.
 
 use super::horizon::Process;
-use rapid_arm_emu::address_space::{AddrSpace, MemProt, PAGE_SIZE, PageNumber, Sharing};
+use rapid_arm_emu::address_space::{AddrSpace, GuestVaBits, MemProt, PAGE_SIZE, PageNumber, Sharing};
 use rapid_arm_emu::handler::{
     ContextHandler, Exception, InterruptHandler, TaskCtx, TaskMutator, UserHalt,
 };
 use rapid_arm_emu::state::{ExecState, PState};
-use rapid_arm_emu::{Affinity, CoreId, Cpu, Isa, PausedTask, TaskHandle, TaskOptions, rt};
+use rapid_arm_emu::{Affinity, CoreId, Cpu, CpuBuilder, Isa, PausedTask, TaskHandle, TaskOptions, rt};
 use std::{
     collections::HashMap,
     error::Error,
@@ -19,6 +19,7 @@ use std::{
 pub const CORE_COUNT: usize = 8;
 pub const MEMORY_SIZE: u64 = 12 * 1024 * 1024 * 1024;
 pub const MEMORY_BASE: u64 = 0;
+const SWITCH_2_COUNTER_HZ: NonZero<u32> = NonZero::new(31_250_000).unwrap();
 
 pub struct Stop {
     pub exception: Exception,
@@ -86,20 +87,35 @@ impl InterruptHandler for Handler {
                     task.with_state(|state| state.x[0] = result);
                     return;
                 }
+                if id == 0x1e && self.process.is_some() {
+                    let tick = ctx.cpu().system_tick();
+                    task.with_state(|state| state.x[0] = tick);
+                    return;
+                }
                 if let Some(process) = self.process.as_ref().and_then(|process| process.get())
-                    && process
-                        .handle_svc(id, ctx.process().addr_space(), &mut task)
-                        .await
+                    && process.handle_svc(id, &ctx, &mut task).await
                 {
                     return;
                 }
             }
-            let sender = self.stops.lock().unwrap().remove(ctx.task());
+            let sender = {
+                let mut stops = self.stops.lock().unwrap();
+                stops.remove(ctx.task()).or_else(|| {
+                    self.process
+                        .is_some()
+                        .then(|| stops.drain().next().map(|(_, sender)| sender))
+                        .flatten()
+                })
+            };
             if let Some(sender) = sender {
                 let state = task.with_state(|state| state.clone());
                 let _ = sender.send(Stop { exception, state });
             }
-            task.exit_task(0).await;
+            if self.process.is_some() {
+                task.exit_process(0).await;
+            } else {
+                task.exit_task(0).await;
+            }
         }
     }
     fn on_core_interrupt_in_task<'t, 'a: 't>(
@@ -230,40 +246,42 @@ impl CpuManager {
         cores: NonZero<usize>,
         debug: Option<DebugCapture>,
     ) -> Result<Self, BackendError> {
-        Self::build(cores, usize::try_from(MEMORY_SIZE)?, debug, None)
+        let builder = Cpu::builder()
+            .core_count(cores)
+            .ram_bytes(usize::try_from(MEMORY_SIZE)?);
+        Self::build(builder, debug, None)
     }
 
     pub(super) fn for_exefs(
         debug: DebugCapture,
         process: Arc<OnceLock<Process>>,
+        address_limit: u64,
     ) -> Result<Self, BackendError> {
-        Self::build(
-            NonZero::<usize>::MIN,
-            usize::try_from(MEMORY_SIZE)?,
-            Some(debug),
-            Some(process),
-        )
+        let mut builder = Cpu::builder()
+            .core_count(NonZero::new(CORE_COUNT).unwrap())
+            .ram_bytes(usize::try_from(MEMORY_SIZE)?)
+            .counter_frequency(SWITCH_2_COUNTER_HZ);
+        if address_limit == 1 << GuestVaBits::Bits39.bits() {
+            builder = builder.guest_va_bits(GuestVaBits::Bits39);
+        }
+        Self::build(builder, Some(debug), Some(process))
     }
 
     pub(crate) fn with_ram_size(cores: NonZero<usize>, bytes: usize) -> Result<Self, BackendError> {
-        Self::build(cores, bytes, None, None)
+        Self::build(Cpu::builder().core_count(cores).ram_bytes(bytes), None, None)
     }
 
     fn build(
-        cores: NonZero<usize>,
-        ram_bytes: usize,
+        builder: CpuBuilder,
         debug: Option<DebugCapture>,
         process: Option<Arc<OnceLock<Process>>>,
     ) -> Result<Self, BackendError> {
         let stops = Arc::new(Mutex::new(HashMap::new()));
-        let cpu = Cpu::builder()
-            .core_count(cores)
-            .ram_bytes(ram_bytes)
-            .build(Handler {
-                stops: stops.clone(),
-                debug,
-                process,
-            })?;
+        let cpu = builder.build(Handler {
+            stops: stops.clone(),
+            debug,
+            process,
+        })?;
         let space = cpu.handle().create_addr_space();
         Ok(Self { cpu, space, stops })
     }

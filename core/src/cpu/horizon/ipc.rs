@@ -1,20 +1,20 @@
 use super::{
-    CURRENT_PROCESS, INVALID_COMBINATION, INVALID_HANDLE, INVALID_POINTER, NOT_IMPLEMENTED,
-    kernel_error,
+    CURRENT_PROCESS, INVALID_COMBINATION, INVALID_HANDLE, INVALID_POINTER, INVALID_STATE,
+    NOT_IMPLEMENTED, OUT_OF_HANDLES, kernel_error,
 };
 use crate::nn::hipc::HeaderData;
 use rapid_arm_emu::handler::TaskMutator;
 use std::{collections::HashMap, sync::Mutex};
 
 const NOT_FOUND: u64 = kernel_error(121);
-const OUT_OF_HANDLES: u64 = kernel_error(105);
 const SESSION_CLOSED: u64 = kernel_error(123);
 const SM_INVALID_CLIENT: u64 = (2 << 9) | 21;
 const SM_NOT_REGISTERED: u64 = (7 << 9) | 21;
 const CMIF_IN_MAGIC: u32 = u32::from_le_bytes(*b"SFCI");
 const CMIF_OUT_MAGIC: u32 = u32::from_le_bytes(*b"SFCO");
 const IPC_BUFFER_SIZE: usize = 0x100;
-const MAX_SESSIONS: usize = 1024;
+const MAX_HANDLES: usize = 1024;
+const MAX_DOMAIN_OBJECTS: usize = 1024;
 const ROOT_OBJECT: u32 = 1;
 
 #[derive(Default)]
@@ -24,7 +24,11 @@ pub(super) struct Sessions {
 
 struct SessionTable {
     next: u32,
+    external_handles: usize,
     sessions: HashMap<u32, Session>,
+    events: HashMap<u32, ReadableEvent>,
+    suspended_tick_signaled: bool,
+    gpu_error_signaled: bool,
     running: bool,
     foreground: bool,
     master_volume: [f32; 2],
@@ -35,7 +39,11 @@ impl Default for SessionTable {
     fn default() -> Self {
         Self {
             next: 0x8002,
+            external_handles: 0,
             sessions: HashMap::new(),
+            events: HashMap::new(),
+            suspended_tick_signaled: false,
+            gpu_error_signaled: false,
             running: false,
             foreground: true,
             master_volume: [1.0; 2],
@@ -53,6 +61,12 @@ struct Session {
 struct Domain {
     next: u32,
     objects: HashMap<u32, Service>,
+}
+
+#[derive(Clone, Copy)]
+enum ReadableEvent {
+    SuspendedTick,
+    GpuError,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -101,10 +115,24 @@ struct Request<'a> {
     payload: &'a [u8],
 }
 
+#[derive(Clone, Copy)]
+enum ReplyHandle {
+    Copy(u32),
+    Move(u32),
+}
+
+impl ReplyHandle {
+    fn raw(self) -> u32 {
+        match self {
+            Self::Copy(handle) | Self::Move(handle) => handle,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Reply {
     result: u64,
-    handle: Option<u32>,
+    handle: Option<ReplyHandle>,
     object: Option<u32>,
     word: Option<u32>,
     trailing_zero_words: u32,
@@ -115,8 +143,11 @@ impl Reply {
         let mut words = [0; IPC_BUFFER_SIZE / 4];
         if let Some(handle) = self.handle {
             words[1] = 1 << 31;
-            words[2] = 1 << 5;
-            words[3] = handle;
+            words[2] = match handle {
+                ReplyHandle::Copy(_) => 1 << 1,
+                ReplyHandle::Move(_) => 1 << 5,
+            };
+            words[3] = handle.raw();
         }
         if !matches!(
             request.target,
@@ -240,12 +271,17 @@ fn parse_request(buffer: &[u8], domain: bool) -> Option<Request<'_>> {
 }
 
 impl SessionTable {
-    fn open(&mut self, root: Service) -> Option<u32> {
-        if self.sessions.len() >= MAX_SESSIONS {
+    fn allocate_handle(&mut self) -> Option<u32> {
+        if self.sessions.len() + self.events.len() + self.external_handles >= MAX_HANDLES {
             return None;
         }
         let handle = self.next;
         self.next = handle.checked_add(1).filter(|next| *next < 0x4000_0000)?;
+        Some(handle)
+    }
+
+    fn open(&mut self, root: Service) -> Option<u32> {
+        let handle = self.allocate_handle()?;
         self.sessions.insert(
             handle,
             Session {
@@ -257,6 +293,20 @@ impl SessionTable {
         Some(handle)
     }
 
+    fn copy_event(&mut self, event: ReadableEvent) -> Reply {
+        let Some(handle) = self.allocate_handle() else {
+            return Reply {
+                result: OUT_OF_HANDLES,
+                ..Reply::default()
+            };
+        };
+        self.events.insert(handle, event);
+        Reply {
+            handle: Some(ReplyHandle::Copy(handle)),
+            ..Reply::default()
+        }
+    }
+
     fn new_object(&mut self, handle: u32, target: Target, service: Service) -> Reply {
         if matches!(target, Target::Object(_)) {
             let domain = self
@@ -266,7 +316,7 @@ impl SessionTable {
                 .domain
                 .as_mut()
                 .unwrap();
-            if domain.objects.len() < MAX_SESSIONS
+            if domain.objects.len() < MAX_DOMAIN_OBJECTS
                 && let Some(next) = domain.next.checked_add(1)
             {
                 let object = domain.next;
@@ -279,7 +329,7 @@ impl SessionTable {
             }
         } else if let Some(handle) = self.open(service) {
             return Reply {
-                handle: Some(handle),
+                handle: Some(ReplyHandle::Move(handle)),
                 ..Reply::default()
             };
         }
@@ -406,6 +456,14 @@ impl SessionTable {
                 reply.trailing_zero_words = 1;
             }
             (Service::WindowController, 10 | 11) => self.foreground = request.id == 10,
+            (Service::SelfController, 90) => {
+                // This runner never suspends the applet.
+                reply.word = Some(0);
+                reply.trailing_zero_words = 1;
+            }
+            (Service::SelfController, 91) => {
+                return Ok(self.copy_event(ReadableEvent::SuspendedTick));
+            }
             (Service::SelfController, 2000) => {
                 // The graphics supervisor receives TIPC on a separate session.
                 return Ok(self.new_object(handle, Target::Root, Service::GraphicsSupervisor));
@@ -432,6 +490,9 @@ impl SessionTable {
             (Service::ApplicationFunctions, 40) => {
                 reply.word = Some(u32::from(!std::mem::replace(&mut self.running, true)));
             }
+            (Service::ApplicationFunctions, 130) => {
+                return Ok(self.copy_event(ReadableEvent::GpuError));
+            }
             (Service::CommonState, 5 | 6 | 8) => reply.word = Some(0),
             (Service::CommonState, 9) => reply.word = Some(if self.foreground { 1 } else { 2 }),
             (Service::CommonState, 900) => self.exit_to_library_applet = true,
@@ -446,6 +507,18 @@ impl SessionTable {
 }
 
 impl Sessions {
+    pub(super) fn allocate_external_handle(&self) -> Option<u32> {
+        let mut table = self.state.lock().unwrap();
+        let handle = table.allocate_handle()?;
+        table.external_handles += 1;
+        Some(handle)
+    }
+
+    pub(super) fn release_external_handle(&self) {
+        let mut table = self.state.lock().unwrap();
+        table.external_handles = table.external_handles.saturating_sub(1);
+    }
+
     pub(super) async fn connect(
         &self,
         task: &mut TaskMutator<'_>,
@@ -466,25 +539,40 @@ impl Sessions {
     }
 
     pub(super) fn close(&self, handle: u32) -> u64 {
-        if self
-            .state
-            .lock()
-            .unwrap()
-            .sessions
-            .remove(&handle)
-            .is_some()
-        {
+        let mut table = self.state.lock().unwrap();
+        if table.sessions.remove(&handle).is_some() || table.events.remove(&handle).is_some() {
             0
         } else {
             INVALID_HANDLE
         }
     }
 
+    pub(super) fn clear_event(&self, handle: u32, require_signal: bool) -> u64 {
+        let mut table = self.state.lock().unwrap();
+        let Some(event) = table.events.get(&handle).copied() else {
+            return INVALID_HANDLE;
+        };
+        let signaled = match event {
+            ReadableEvent::SuspendedTick => &mut table.suspended_tick_signaled,
+            ReadableEvent::GpuError => &mut table.gpu_error_signaled,
+        };
+        let was_signaled = std::mem::take(signaled);
+        if require_signal && !was_signaled {
+            INVALID_STATE
+        } else {
+            0
+        }
+    }
+
+    fn discard_session(&self, handle: u32) {
+        self.state.lock().unwrap().sessions.remove(&handle);
+    }
+
     pub(super) async fn request(&self, task: &mut TaskMutator<'_>, handle: u32) -> u64 {
         let tls = task.with_state(|state| state.tpidrro_el0);
         let mut buffer = [0; IPC_BUFFER_SIZE];
         if task.load_bytes(tls, &mut buffer).await.is_err() {
-            self.close(handle);
+            self.discard_session(handle);
             return INVALID_POINTER;
         }
         let result = {
@@ -504,18 +592,18 @@ impl Sessions {
             }
         };
         match result {
-            Ok((moved, reply)) => {
+            Ok((reply_handle, reply)) => {
                 if task.store_bytes(tls, &reply).await.is_ok() {
                     return 0;
                 }
-                if let Some(moved) = moved {
-                    self.close(moved);
+                if let Some(reply_handle) = reply_handle {
+                    self.close(reply_handle.raw());
                 }
-                self.close(handle);
+                self.discard_session(handle);
                 INVALID_POINTER
             }
             Err(result) => {
-                self.close(handle);
+                self.discard_session(handle);
                 result
             }
         }
@@ -597,6 +685,82 @@ mod tests {
     }
 
     #[test]
+    fn suspended_tick_event_is_copied_out_of_a_domain() {
+        let sessions = Sessions::default();
+        let (first, second) = {
+            let mut table = sessions.state.lock().unwrap();
+            let controller = table.open(Service::SelfController).unwrap();
+            let convert = message([5, 8, 0, 0, CMIF_IN_MAGIC, 0, 0, 0, 0, 0]);
+            let request = parse_request(&convert, false).unwrap();
+            let root = table.dispatch(controller, &request).unwrap().word.unwrap();
+            #[rustfmt::skip]
+            let copy = message([
+                4, 12, 0, 0,
+                (16 << 16) | 1, root, 0, 0,
+                CMIF_IN_MAGIC, 0, 91, 0,
+                0, 0, 0, 0,
+            ]);
+            let request = parse_request(&copy, true).unwrap();
+            let reply = table.dispatch(controller, &request).unwrap();
+            let first = reply.handle.unwrap().raw();
+            assert_eq!(
+                &reply.encode(&request)[..48],
+                message([
+                    0,
+                    (1 << 31) | 12,
+                    1 << 1,
+                    first,
+                    0,
+                    0,
+                    0,
+                    0,
+                    CMIF_OUT_MAGIC,
+                    0,
+                    0,
+                    0
+                ])
+            );
+            let second = table
+                .dispatch(controller, &request)
+                .unwrap()
+                .handle
+                .unwrap()
+                .raw();
+            assert_ne!(first, second);
+            (first, second)
+        };
+
+        assert_eq!(sessions.clear_event(first, true), INVALID_STATE);
+        sessions.state.lock().unwrap().suspended_tick_signaled = true;
+        assert_eq!(sessions.clear_event(second, true), 0);
+        assert_eq!(sessions.clear_event(first, true), INVALID_STATE);
+        assert_eq!(sessions.close(first), 0);
+        assert_eq!(sessions.clear_event(first, false), INVALID_HANDLE);
+        assert_eq!(sessions.clear_event(second, false), 0);
+    }
+
+    #[test]
+    fn gpu_error_event_has_its_own_signal() {
+        let sessions = Sessions::default();
+        let handle = {
+            let mut table = sessions.state.lock().unwrap();
+            let session = table.open(Service::ApplicationFunctions).unwrap();
+            let get_event = message([4, 8, 0, 0, CMIF_IN_MAGIC, 0, 130, 0, 0, 0]);
+            let request = parse_request(&get_event, false).unwrap();
+            let reply = table.dispatch(session, &request).unwrap();
+            let Some(ReplyHandle::Copy(handle)) = reply.handle else {
+                panic!("expected a copied event handle");
+            };
+            table.suspended_tick_signaled = true;
+            handle
+        };
+        assert_eq!(sessions.clear_event(handle, true), INVALID_STATE);
+        sessions.state.lock().unwrap().gpu_error_signaled = true;
+        assert_eq!(sessions.clear_event(handle, true), 0);
+        assert!(sessions.state.lock().unwrap().suspended_tick_signaled);
+    }
+
+    #[test]
     fn sm_opens_lm_and_cmif_returns_a_domain_object() {
         let mut table = SessionTable::default();
         let sm = table.open(Service::Manager { registered: false }).unwrap();
@@ -607,7 +771,7 @@ mod tests {
         let lookup = message([17, 2, u32::from_le_bytes(*b"lm\0\0"), 0]);
         let request = parse_request(&lookup, false).unwrap();
         let reply = table.dispatch(sm, &request).unwrap();
-        let lm = reply.handle.unwrap();
+        let lm = reply.handle.unwrap().raw();
         assert_eq!(
             &reply.encode(&request)[..20],
             message([0, (1 << 31) | 1, 1 << 5, lm, 0])

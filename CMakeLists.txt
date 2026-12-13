@@ -17,13 +17,28 @@ corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" LO
 
 option(OBOROMI_UPDATE_RAPID "Update rapid-arm-emu from main before building" ON)
 if(OBOROMI_UPDATE_RAPID)
+    set(_cargo_hints
+        "$ENV{CARGO_HOME}/bin"
+        "$ENV{USERPROFILE}/.cargo/bin"
+        "$ENV{HOME}/.cargo/bin"
+    )
+    if(Rust_CARGO)
+        get_filename_component(_rust_bin "${Rust_CARGO}" DIRECTORY)
+        list(PREPEND _cargo_hints "${_rust_bin}")
+    endif()
+    find_program(OBOROMI_CARGO cargo HINTS ${_cargo_hints} REQUIRED)
+
     add_custom_target(update-rapid
-        COMMAND "${Rust_CARGO}" update -p rapid-arm-emu
+        COMMAND "${OBOROMI_CARGO}" update -p rapid-arm-emu
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         COMMENT "Updating rapid-arm-emu from Codeberg"
         VERBATIM
     )
-    add_dependencies(cargo-prebuild_oboromi_core update-rapid)
+    if(TARGET cargo-prebuild_oboromi_core)
+        add_dependencies(cargo-prebuild_oboromi_core update-rapid)
+    else()
+        message(WARNING "cargo-prebuild_oboromi_core not found: update-rapid will not run before the Rust build")
+    endif()
 endif()
 
 # Qt6 GUI

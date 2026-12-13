@@ -22,14 +22,31 @@ impl log::Log for StderrLog {
 }
 
 fn run() -> Result<(), BackendError> {
-    let mut args = env::args_os().skip(1);
-    let directory = match (args.next(), args.next()) {
-        (Some(directory), None) => directory,
-        _ => return Err("usage: run_exefs <exefs-directory>".into()),
+    let mut args = env::args_os().skip(1).peekable();
+    const USAGE: &str = "usage: run_exefs [--romfs <image>] <exefs-directory> [timeout-seconds]";
+    let romfs = if args.next_if(|arg| arg == "--romfs").is_some() {
+        Some(std::fs::File::open(args.next().ok_or(USAGE)?)?)
+    } else {
+        None
     };
-    exefs::run(Path::new(&directory), Duration::from_secs(60), |line| {
-        println!("{line}")
-    })
+    let directory = args.next().ok_or(USAGE)?;
+    let seconds = match args.next() {
+        Some(value) => value
+            .to_str()
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|&n| n > 0)
+            .ok_or(USAGE)?,
+        None => 60,
+    };
+    if args.next().is_some() {
+        return Err(USAGE.into());
+    }
+    exefs::run_with_romfs(
+        Path::new(&directory),
+        romfs,
+        Duration::from_secs(seconds.into()),
+        |line| println!("{line}"),
+    )
 }
 
 fn main() -> ExitCode {

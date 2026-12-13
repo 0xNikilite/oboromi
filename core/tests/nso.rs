@@ -378,3 +378,75 @@ fn exefs_accepts_main_alone_and_rejects_missing_loader_or_32_bit_metadata()
     );
     Ok(())
 }
+
+#[test]
+fn exefs_waits_for_a_child_on_the_same_core() -> Result<(), BackendError> {
+    #[rustfmt::skip]
+    let main = [
+        // Save both handles on the stack, then poll the paused child.
+        0xd100_83ff, 0x2a01_03f3, 0xb900_03f3, 0x9100_03f4, 0x1000_03a1, 0xaa14_03e2,
+        0xd104_03e3, 0x5280_0384, 0x5280_0005, 0xd400_0101, 0x3500_02c0, 0xb900_07e1,
+        0x9100_13e1, 0x5280_0022, 0xd280_0003, 0xd400_0301, 0x7100_001f, 0x5400_01e0,
+        // Start the child and wait on [main, child]. Expect index 1 and the child's write.
+        0xb940_07e0, 0xd400_0121, 0x3500_0180, 0x9100_03e1, 0x5280_0042, 0x9280_0003,
+        0xd400_0301, 0x3500_00e0, 0x7100_043f, 0x5400_00a1, 0xb940_0be8, 0x7100_a91f,
+        0x5400_0041, EXIT_PROCESS, 0xd420_0020,
+        // Child: store 42 and exit.
+        0x5280_0548, 0xb900_0808, 0xd400_0141, 0xd420_0040,
+    ];
+    let directory = tempfile::tempdir()?;
+    write_npdm(directory.path(), 7)?;
+    fs::write(directory.path().join("main"), image(&main, false))?;
+    assert_eq!(
+        run_exefs(directory.path())?.last().unwrap(),
+        "Guest exited via svcExitProcess."
+    );
+    Ok(())
+}
+
+#[test]
+fn exefs_read_only_data_rejects_guest_writes() -> Result<(), BackendError> {
+    #[rustfmt::skip]
+    let main = [
+        // Protect the data page, check QueryMemory, then try to write to it.
+        0xd100_c3ff, 0xd2a2_0013, 0x9140_0a73, 0xaa13_03e0, 0xd282_0001, 0x5280_0022,
+        0xd400_0041, 0x3500_0340, 0x9100_03e0, 0xaa13_03e2, 0xd400_00c1, 0x3500_02c0,
+        0xb940_1be8, 0x7100_051f, 0x5400_0261,
+        // Lock the permissions, reject a change back to RW and check the lock bit.
+        0xaa13_03e0, 0xd282_0001, 0x5280_0202, 0x5280_0203, 0xd400_0061, 0x3500_01a0,
+        0xaa13_03e0, 0x5280_0062, 0xd400_0041, 0x3400_0120, 0x9100_03e0, 0xaa13_03e2,
+        0xd400_00c1, 0x3500_00a0, 0xb940_17e8, 0x7100_411f, 0x5400_0041, 0xb900_027f,
+        0xd420_0020,
+    ];
+    let directory = tempfile::tempdir()?;
+    write_npdm(directory.path(), 7)?;
+    fs::write(directory.path().join("main"), image(&main, false))?;
+    let error = run_exefs(directory.path()).unwrap_err().to_string();
+    assert!(
+        error.contains("DataAbort") && error.contains("0x10000080"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn exefs_child_can_exit_the_process_after_main_returns() -> Result<(), BackendError> {
+    #[rustfmt::skip]
+    let main = [
+        // Pass a pointer to the main thread handle to the child, then exit this thread.
+        0xd100_43ff, 0xb900_03e1, 0x1000_0181, 0x9100_03e2, 0xd104_03e3, 0x5280_0384,
+        0x5280_0005, 0xd400_0101, 0x3500_00a0, 0x2a01_03e0, 0xd400_0121, 0x3500_0040,
+        0xd400_0141, 0xd420_0020,
+        // Wait for the main thread to exit before calling ExitProcess.
+        0xaa00_03e1, 0x5280_0022, 0x9280_0003, 0xd400_0301, 0x35ff_ff60, 0x35ff_ff41,
+        EXIT_PROCESS,
+    ];
+    let directory = tempfile::tempdir()?;
+    write_npdm(directory.path(), 7)?;
+    fs::write(directory.path().join("main"), image(&main, false))?;
+    assert_eq!(
+        run_exefs(directory.path())?.last().unwrap(),
+        "Guest exited via svcExitProcess."
+    );
+    Ok(())
+}

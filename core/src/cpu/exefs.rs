@@ -91,6 +91,16 @@ fn read_modules(directory: &Path) -> Result<Vec<(&'static str, Module)>, Backend
 pub fn run(
     directory: &Path,
     timeout: Duration,
+    line: impl FnMut(&str),
+) -> Result<(), BackendError> {
+    run_with_romfs(directory, None, timeout, line)
+}
+
+/// Adds a read-only RomFS image to the process's filesystem service.
+pub fn run_with_romfs(
+    directory: &Path,
+    romfs: Option<File>,
+    timeout: Duration,
     mut line: impl FnMut(&str),
 ) -> Result<(), BackendError> {
     let meta = Metadata::read(directory)?;
@@ -103,11 +113,14 @@ pub fn run(
     let capture = DebugCapture::default();
     let process = Arc::new(OnceLock::new());
     let mut cpu = CpuManager::for_exefs(capture.clone(), process.clone(), meta.address_limit)?;
-    let bootstrap = Process::new(
+    let mut bootstrap = Process::new(
         meta.address_limit,
         meta.main_priority,
         meta.system_resource_size,
     )?;
+    if let Some(image) = romfs {
+        bootstrap.attach_romfs(image)?;
+    }
     let mut base = CODE_BASE;
     for (name, module) in modules {
         let end = base + module.size();

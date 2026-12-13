@@ -128,7 +128,19 @@ impl InterruptHandler for Handler {
         async {}
     }
     fn on_task_exit(&self, task: &TaskHandle, _: i64) {
-        self.stops.lock().unwrap().remove(task);
+        // An ExeFS child can still report a stop after the main thread exits.
+        if self.process.is_none() {
+            self.stops.lock().unwrap().remove(task);
+        }
+    }
+
+    fn on_process_exit(&self, process: &rapid_arm_emu::ProcessHandle, _: i64) {
+        if self.process.is_some() {
+            self.stops
+                .lock()
+                .unwrap()
+                .retain(|task, _| task.process() != process);
+        }
     }
 
     fn on_idle_core_interrupt(&self, _: CoreId, _: UserHalt) {}

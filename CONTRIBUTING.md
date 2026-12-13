@@ -125,12 +125,21 @@ Use the ExeFS runner for programs with multiple modules.
 cargo run --release --locked -p oboromi-core --example run_exefs -- /path/to/exefs
 ```
 
+To trace service calls with game data, pass a read-only RomFS image from
+the same version as the ExeFS. The runner expects an unpacked ExeFS directory
+and a raw RomFS image.
+
+```sh
+cargo run --release --locked -p oboromi-core --features trace --example run_exefs -- --romfs /path/to/romfs.bin /path/to/exefs
+```
+
 The directory needs `main.npdm` and `main`. The runner maps `rtld`, `main`,
 `subsdk0` through `subsdk9`, and `sdk` in loader order and enters the first
 module. The guest's `rtld` handles linking. oboromi reads the address-space
 type and stack size from NPDM and provides bootstrap memory and thread queries.
-The runner stops at the first unhandled syscall or CPU fault.
-ZBIC compression and Horizon service sessions are still pending.
+The runner stops at an unhandled syscall or CPU fault. Pass a timeout in
+seconds after the directory to override the 60-second default.
+ZBIC compression is still unsupported.
 
 ## code style
 

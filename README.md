@@ -24,14 +24,13 @@ games don't boot yet.
 
 you can click the map for a closer look at Switch 2 CPU instructions, shaders and Horizon services.
 
-- **CPU and homebrew.** [rapid][rapid] runs the bundled NRO demo. The extracted
-  ExeFS of Nintendo Switch 2 Welcome Tour reaches `svcWaitSynchronization`.
-  Floating-point arithmetic and more NEON instructions are still missing.
-- **GPU.** Texture copies work in the demo. To draw a game frame, oboromi still
-  needs to handle the game's GPU commands and translate its shaders.
-- **Horizon.** The ExeFS runner handles early service calls, stack mappings and
-  basic thread creation. Wait synchronization and services for input, audio and
-  storage are still missing.
+- **CPU and homebrew.** [rapid][rapid] runs the bundled NRO demo and supports
+  a subset of A64 scalar floating-point and NEON instructions.
+- **Horizon.** The ExeFS runner handles threads, events, mutexes and memory
+  permissions. It can read a matching RomFS image.
+- **GPU.** Nintendo Switch 2 Welcome Tour requests graphics initialization
+  (`GraphicsSupervisor:4`). oboromi stops there, at the moment! The texture demo you can find in the gui runs
+  separately and does not render game frames.
 
 ### try it
 

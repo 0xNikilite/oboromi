@@ -88,12 +88,12 @@ void showProperties(QWidget *parent, const Title &title) {
 
 QColor colorForLine(const QString &line) {
     if (line.startsWith("Guest:"))
-        return QColor("#f4f3fa");
+        return QApplication::palette().color(QPalette::Text);
     if (line.startsWith("Stopped:") || line.contains("FAIL"))
         return QColor("#ff8b79");
     if (line.startsWith("Guest returned") || line.startsWith("Guest exited") || line.contains("PASS"))
         return QColor("#8fe7ce");
-    return QColor("#f4f3fa");
+    return QApplication::palette().color(QPalette::Text);
 }
 
 } // namespace

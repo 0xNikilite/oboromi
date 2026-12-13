@@ -31,18 +31,18 @@ QPixmap splashPixmap(qreal scale) {
     constexpr int height = 320;
     QPixmap card(qRound(width * scale), qRound(height * scale));
     card.setDevicePixelRatio(scale);
-    card.fill(QColor("#16141d"));
+    card.fill(QColor("#1b1c1d"));
 
     QPainter painter(&card);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
 
     QRadialGradient glow(QPointF(width / 2.0, 100), 200);
-    glow.setColorAt(0, QColor("#5e4d76"));
-    glow.setColorAt(0.55, QColor("#322b45"));
-    glow.setColorAt(1, QColor("#16141d"));
+    glow.setColorAt(0, QColor("#3b5059"));
+    glow.setColorAt(0.55, QColor("#253035"));
+    glow.setColorAt(1, QColor("#1b1c1d"));
     painter.fillRect(QRect(0, 0, width, height), glow);
-    painter.setPen(QColor("#514760"));
+    painter.setPen(QColor("#41494c"));
     painter.drawRect(QRect(0, 0, width - 1, height - 1));
 
     const QPixmap logo(logoPath);
@@ -54,13 +54,13 @@ QPixmap splashPixmap(qreal scale) {
     font.setPixelSize(34);
     font.setWeight(QFont::DemiBold);
     painter.setFont(font);
-    painter.setPen(QColor("#f5f0ff"));
+    painter.setPen(QColor("#ebebe8"));
     painter.drawText(QRect(0, 218, width, 42), Qt::AlignCenter, "oboromi");
 
     font.setPixelSize(14);
     font.setWeight(QFont::Normal);
     painter.setFont(font);
-    painter.setPen(QColor("#c1b6d0"));
+    painter.setPen(QColor("#b3b4b1"));
     painter.drawText(QRect(0, 269, width, 22), Qt::AlignCenter, "Switch 2 emulator");
 
     painter.end();
@@ -99,14 +99,15 @@ int main(int argc, char *argv[]) {
         previousHandler = qInstallMessageHandler(waylandMessageHandler);
     app.setStyle("Fusion");
     auto palette = app.palette();
-    palette.setColor(QPalette::Window, QColor("#17171e"));
-    palette.setColor(QPalette::Base, QColor("#121218"));
-    palette.setColor(QPalette::Button, QColor("#23232c"));
-    palette.setColor(QPalette::Text, QColor("#f3f1fa"));
-    palette.setColor(QPalette::WindowText, QColor("#f3f1fa"));
-    palette.setColor(QPalette::ButtonText, QColor("#f3f1fa"));
-    palette.setColor(QPalette::Highlight, QColor("#bba8ff"));
-    palette.setColor(QPalette::HighlightedText, QColor("#14131c"));
+    palette.setColor(QPalette::Window, QColor("#222324"));
+    palette.setColor(QPalette::Base, QColor("#1b1c1d"));
+    palette.setColor(QPalette::Button, QColor("#2c2d2e"));
+    palette.setColor(QPalette::Text, QColor("#ebebe8"));
+    palette.setColor(QPalette::WindowText, QColor("#ebebe8"));
+    palette.setColor(QPalette::ButtonText, QColor("#ebebe8"));
+    palette.setColor(QPalette::Highlight, QColor("#414344"));
+    palette.setColor(QPalette::HighlightedText, QColor("#f6f6f4"));
+    palette.setColor(QPalette::Accent, QColor("#81bbd0"));
     app.setPalette(palette);
     QFile style(":/style.qss");
     if (style.open(QIODevice::ReadOnly))

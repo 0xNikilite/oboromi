@@ -16,6 +16,16 @@ namespace {
 
 constexpr auto logoPath = ":/oboromi_logo.png";
 
+QtMessageHandler previousHandler;
+
+void waylandMessageHandler(QtMsgType type, const QMessageLogContext &context, const QString &message) {
+    if (type == QtWarningMsg &&
+        (message == "This plugin supports grabbing the mouse only for popup windows" ||
+         message == "This plugin supports grabbing the mouse only for popup window"))
+        return;
+    previousHandler(type, context, message);
+}
+
 QPixmap splashPixmap(qreal scale) {
     constexpr int width = 480;
     constexpr int height = 320;
@@ -85,6 +95,8 @@ int main(int argc, char *argv[]) {
                                      "kf.kio.widgets.kdirmodel.info=false\n"
                                      "kf.kio.widgets.kdirmodel.warning=false");
     QApplication app(argc, argv);
+    if (app.platformName().startsWith("wayland"))
+        previousHandler = qInstallMessageHandler(waylandMessageHandler);
     app.setStyle("Fusion");
     auto palette = app.palette();
     palette.setColor(QPalette::Window, QColor("#17171e"));

@@ -23,6 +23,7 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
 
 private:
+    void closeEvent(QCloseEvent *event) override;
     QWidget *buildLibrary();
     QWidget *buildWelcome();
     QWidget *buildTools();
@@ -30,9 +31,8 @@ private:
     void chooseFolder();
     void scan();
     void populate();
-    void showDetails();
     void launch(const Title &title);
-    void open(bool directory);
+    void openFile();
     void startRun(QFuture<std::vector<std::string>> future, const QString &message);
     void setRunActive(bool active);
     void onRunCpuTestsClicked();
@@ -40,18 +40,12 @@ private:
 
     LogConsole *console;
     QFileSystemWatcher watcher;
-    QStackedWidget *pages;
+    QStackedWidget *views;
     QTreeWidget *list;
     QWidget *welcome;
-    QWidget *panel;
     QLineEdit *search;
     QLabel *status;
     QLineEdit *folder;
-    QLabel *cover;
-    QLabel *name;
-    QLabel *version;
-    QPushButton *run;
-    QPushButton *romfs;
     QPushButton *refresh;
     QList<Title> titles;
     QFutureWatcher<LibraryScan> scanner;

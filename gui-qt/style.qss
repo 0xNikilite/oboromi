@@ -1,7 +1,6 @@
 QWidget { color: #f3f1fa; font-size: 14px; selection-background-color: #b7a5ff; selection-color: #15141c; }
 QMainWindow, QDialog, QMenu { background: #17171e; }
 QFrame#mast { background: #101015; border-bottom: 1px solid #393841; }
-QFrame#detail { background: #24232d; }
 QLabel#heading { font-size: 38px; font-weight: 700; }
 QLabel#title { font-size: 26px; font-weight: 700; }
 QLabel#muted { color: #bab7c7; }
@@ -17,11 +16,11 @@ QPushButton#nav { background: transparent; padding: 5px 13px; border: none; bord
 QPushButton#nav:hover { background: #20202b; }
 QPushButton#nav:checked { color: #c4b5ff; background: #211f30; border-bottom-color: #bba8ff; }
 QPushButton#nav:focus { border-bottom-color: white; }
-QPushButton#accent, QPushButton#run { background: #bba8ff; color: #161420; border-color: #bba8ff; font-weight: 700; }
+QPushButton#accent { background: #bba8ff; color: #161420; border-color: #bba8ff; font-weight: 700; }
 QWidget#library QPushButton, QWidget#library QLineEdit { padding: 4px 10px; }
-QPushButton#accent:hover, QPushButton#run:hover { background: #d3c6ff; }
-QPushButton#accent:pressed, QPushButton#run:pressed { background: #a38ce9; }
-QPushButton:focus, QPushButton#accent:focus, QPushButton#run:focus, QLineEdit:focus, QSpinBox:focus { border-color: #faf8ff; }
+QPushButton#accent:hover { background: #d3c6ff; }
+QPushButton#accent:pressed { background: #a38ce9; }
+QPushButton:focus, QPushButton#accent:focus, QLineEdit:focus, QSpinBox:focus { border-color: #faf8ff; }
 QMenuBar, QMenuBar::item { background: transparent; }
 QMenuBar::item { padding: 5px 10px; border-radius: 0; }
 QMenu { border: 1px solid #474652; padding: 2px; }

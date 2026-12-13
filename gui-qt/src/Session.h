@@ -1,6 +1,6 @@
 #pragma once
 
-#include <QDialog>
+#include <QWidget>
 #include <QProcess>
 
 struct Title;
@@ -10,16 +10,21 @@ class QPlainTextEdit;
 class QPushButton;
 class QLabel;
 
-class Session : public QDialog {
+class Session : public QWidget {
+    Q_OBJECT
+
 public:
     Session(const Title &title, QWidget *parent, LogConsole *console = nullptr);
+    ~Session() override;
     static int runGuest(const QStringList &args);
+
+signals:
+    void backRequested();
 
 private:
     void start();
     void readOutput();
     void finished(const QString &status, bool processError = false);
-    void reject() override;
 
     QProcess process;
     LogConsole *console;

@@ -16,7 +16,6 @@ struct Title {
 
     static Title demo();
     static Title fromPath(const QString &path);
-    QString romfsKey() const;
 };
 
 struct LibraryScan {

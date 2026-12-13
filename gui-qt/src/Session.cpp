@@ -1,8 +1,6 @@
 #include "Session.h"
 #include "Library.h"
 #include "LogConsole.h"
-#include <QProgressBar>
-#include <QStackedWidget>
 #include "oboromi_core.h"
 
 #include <QApplication>
@@ -10,8 +8,10 @@
 #include <QFontDatabase>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 #include <cstdio>
 
@@ -39,16 +39,14 @@ int Session::runGuest(const QStringList &args) {
 }
 
 Session::Session(const Title &title, QWidget *parent, LogConsole *console)
-    : QDialog(parent), console(console), filter(QSettings().value("logFilter", 0).toInt()) {
-    setWindowTitle("oboromi / " + title.name);
-    resize(parent ? parent->size() : QSize(1024, 576));
+    : QWidget(parent), console(console), filter(QSettings().value("logFilter", 0).toInt()) {
+    setObjectName("screen");
+    setAttribute(Qt::WA_StyledBackground);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     auto *views = new QStackedWidget;
     auto *screen = new QWidget;
-    screen->setObjectName("screen");
-    screen->setAttribute(Qt::WA_StyledBackground);
     auto *center = new QVBoxLayout(screen);
     center->setContentsMargins(40, 30, 40, 30);
     center->setSpacing(14);
@@ -85,6 +83,11 @@ Session::Session(const Title &title, QWidget *parent, LogConsole *console)
     layout->addWidget(views, 1);
     auto *buttons = new QHBoxLayout;
     buttons->setContentsMargins(12, 8, 12, 8);
+    auto *back = new QPushButton("Back");
+    back->setShortcut(Qt::Key_Escape);
+    back->setToolTip("End session and go back (Esc)");
+    connect(back, &QPushButton::clicked, this, &Session::backRequested);
+    buttons->addWidget(back);
     auto *logs = new QPushButton("Logs");
     logs->setCheckable(true);
     buttons->addWidget(logs);
@@ -115,8 +118,7 @@ Session::Session(const Title &title, QWidget *parent, LogConsole *console)
 
     QSettings settings;
     process.setProgram(QCoreApplication::applicationFilePath());
-    process.setArguments({"--guest", title.format, title.path,
-                          settings.value(title.romfsKey()).toString(),
+    process.setArguments({"--guest", title.format, title.path, QString(),
                           settings.value("timeout", 60).toString()});
     process.setProcessChannelMode(QProcess::MergedChannels);
     connect(&process, &QProcess::readyReadStandardOutput, this, &Session::readOutput);
@@ -171,7 +173,7 @@ void Session::readOutput() {
             state->setText("Mapping " + text.section(' ', 1, 1));
         } else if (text.startsWith("A64 entry at ")) {
             progress->hide();
-            state->setText("Running on CPU / game rendering is in development");
+            state->setText("wait");
         }
         output->appendPlainText(text);
         if (console && (filter == 0 || (filter == 1 && text.startsWith("Guest:")) || (filter == 2 && failed)))
@@ -188,11 +190,10 @@ void Session::finished(const QString &status, bool processError) {
     restart->setEnabled(true);
 }
 
-void Session::reject() {
+Session::~Session() {
     if (process.state() != QProcess::NotRunning) {
-        stopped = true;
+        process.disconnect(this);
         process.kill();
         process.waitForFinished(1500);
     }
-    QDialog::reject();
 }

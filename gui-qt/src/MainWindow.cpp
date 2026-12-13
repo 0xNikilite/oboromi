@@ -8,6 +8,7 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialog>
@@ -24,9 +25,10 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMenuBar>
-#include <QPainter>
+#include <QPixmap>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScreen>
 #include <QSettings>
 #include <QSet>
 #include <QSpinBox>
@@ -53,26 +55,6 @@ QVBoxLayout *column(QWidget *widget, int margin = 30) {
     return layout;
 }
 
-class Cover final : public QLabel {
-public:
-    Cover() {
-        QSizePolicy policy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        policy.setHeightForWidth(true);
-        setSizePolicy(policy);
-        setMinimumHeight(154);
-    }
-
-    int heightForWidth(int width) const override { return width; }
-
-    void paintEvent(QPaintEvent *) override {
-        const auto art = pixmap();
-        const auto target = art.size().scaled(size(), Qt::KeepAspectRatio);
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawPixmap(QRect(QPoint((width() - target.width()) / 2, 0), target), art);
-    }
-};
-
 void showProperties(QWidget *parent, const Title &title) {
     QDialog dialog(parent);
     dialog.setWindowTitle("oboromi / Properties");
@@ -97,8 +79,6 @@ void showProperties(QWidget *parent, const Title &title) {
     if (file.isFile())
         add("Size", QLocale().formattedDataSize(file.size()));
     add("Path", QDir::toNativeSeparators(title.path));
-    if (title.format == "ExeFS")
-        add("RomFS", QDir::toNativeSeparators(QSettings().value(title.romfsKey()).toString()));
     auto *close = new QPushButton("Close");
     QObject::connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
     form->addRow(close);
@@ -129,7 +109,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     auto *row = new QHBoxLayout(bar);
     row->setContentsMargins(0, 0, 4, 0);
     row->setSpacing(0);
-    pages = new QStackedWidget;
+    auto *pages = new QStackedWidget;
     pages->addWidget(buildLibrary());
     pages->addWidget(buildTools());
     auto *nav = new QButtonGroup(this);
@@ -146,8 +126,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     auto *menu = new QMenuBar;
     menu->setNativeMenuBar(false);
     auto *file = menu->addMenu("&File");
-    file->addAction("Open &file...", QKeySequence::Open, this, [this] { open(false); });
-    file->addAction("Open &ExeFS...", QKeySequence("Ctrl+Shift+O"), this, [this] { open(true); });
+    file->addAction("Open &file...", QKeySequence::Open, this, &MainWindow::openFile);
     file->addAction("Choose &folder...", this, &MainWindow::chooseFolder);
     file->addAction("Refresh", QKeySequence("F5"), this, &MainWindow::scan);
     file->addAction("Run NRO demo", this, [this] { launch(Title::demo()); });
@@ -169,10 +148,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     row->addWidget(menu, 0, Qt::AlignVCenter);
     layout->addWidget(bar);
     layout->addWidget(pages, 1);
-    setCentralWidget(central);
+    views = new QStackedWidget;
+    views->addWidget(central);
+    setCentralWidget(views);
     bar->ensurePolished();
-    const QSize viewport(1024, 576);
-    resize(viewport.width(), viewport.height() + bar->sizeHint().height());
+    const QSize initial(1024, 576 + bar->sizeHint().height());
+    const QRect available = screen()->availableGeometry();
+    const QSettings preferences;
+    resize(preferences.value("window/size", initial).toSize().boundedTo(available.size()));
+    if (!QGuiApplication::platformName().startsWith("wayland"))
+        move(available.center() - rect().center());
+    if (preferences.value("window/maximized", false).toBool())
+        setWindowState(Qt::WindowMaximized);
 
     auto *debounce = new QTimer(this);
     debounce->setSingleShot(true);
@@ -211,6 +198,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     scan();
 }
 
+void MainWindow::closeEvent(QCloseEvent *event) {
+    QSettings settings;
+    const auto normal = normalGeometry().size();
+    if (normal.isValid())
+        settings.setValue("window/size", normal);
+    settings.setValue("window/maximized", isMaximized());
+    QMainWindow::closeEvent(event);
+}
+
 QWidget *MainWindow::buildWelcome() {
     auto *page = new QWidget;
     page->setFixedWidth(420);
@@ -227,11 +223,7 @@ QWidget *MainWindow::buildWelcome() {
 QWidget *MainWindow::buildLibrary() {
     auto *page = new QWidget;
     page->setObjectName("library");
-    auto *layout = new QHBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-    auto *browser = new QWidget;
-    auto *left = column(browser);
+    auto *layout = column(page);
     auto *head = new QHBoxLayout;
     head->addWidget(label("library", "heading"));
     head->addStretch();
@@ -240,13 +232,13 @@ QWidget *MainWindow::buildLibrary() {
     chooseLibrary->setObjectName("accent");
     head->addWidget(refresh);
     head->addWidget(chooseLibrary);
-    left->addLayout(head);
+    layout->addLayout(head);
     welcome = buildWelcome();
-    left->addWidget(welcome, 1, Qt::AlignCenter);
+    layout->addWidget(welcome, 1, Qt::AlignCenter);
     search = new QLineEdit;
     search->setPlaceholderText("Search by title, ID or format");
     search->setClearButtonEnabled(true);
-    left->addWidget(search);
+    layout->addWidget(search);
     list = new QTreeWidget;
     list->setRootIsDecorated(false);
     list->setUniformRowHeights(true);
@@ -258,43 +250,18 @@ QWidget *MainWindow::buildLibrary() {
     list->setIconSize(QSize(36, 36));
     list->setSortingEnabled(true);
     list->sortItems(0, Qt::AscendingOrder);
-    left->addWidget(list, 1);
+    layout->addWidget(list, 1);
     status = label({});
     status->setWordWrap(true);
-    left->addWidget(status);
-    layout->addWidget(browser, 2);
-
-    panel = new QFrame;
-    panel->hide();
-    panel->setObjectName("detail");
-    auto *right = column(panel, 0);
-    right->setSpacing(0);
-    cover = new Cover;
-    right->addWidget(cover);
-    auto *details = new QWidget;
-    auto *body = column(details, 24);
-    body->setSpacing(12);
-    version = label({});
-    name = label({}, "title");
-    for (auto *text : {version, name}) {
-        text->setWordWrap(true);
-        text->setMinimumWidth(0);
-        text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        body->addWidget(text);
-    }
-    romfs = new QPushButton;
-    run = new QPushButton("Run title");
-    run->setObjectName("run");
-    body->addStretch();
-    body->addWidget(romfs);
-    body->addWidget(run);
-    right->addWidget(details, 1);
-    layout->addWidget(panel, 1);
+    layout->addWidget(status);
 
     connect(chooseLibrary, &QPushButton::clicked, this, &MainWindow::chooseFolder);
     connect(refresh, &QPushButton::clicked, this, &MainWindow::scan);
     connect(search, &QLineEdit::textChanged, this, &MainWindow::populate);
-    connect(list, &QTreeWidget::currentItemChanged, this, &MainWindow::showDetails);
+    connect(list, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
+        if (item)
+            selection = titles.at(item->data(0, Qt::UserRole).toInt()).path;
+    });
     list->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(list, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         auto *item = list->itemAt(pos);
@@ -309,25 +276,6 @@ QWidget *MainWindow::buildLibrary() {
     });
     connect(list, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *item) {
         launch(titles.at(item->data(0, Qt::UserRole).toInt()));
-    });
-    connect(run, &QPushButton::clicked, this, [this] {
-        if (auto *item = list->currentItem())
-            launch(titles.at(item->data(0, Qt::UserRole).toInt()));
-    });
-    connect(romfs, &QPushButton::clicked, this, [this] {
-        auto *item = list->currentItem();
-        if (!item)
-            return;
-        const auto key = titles.at(item->data(0, Qt::UserRole).toInt()).romfsKey();
-        QSettings settings;
-        if (settings.contains(key)) {
-            settings.remove(key);
-        } else {
-            auto path = QFileDialog::getOpenFileName(this, "Attach matching RomFS", {}, "RomFS (*.romfs);;All files (*)");
-            if (!path.isEmpty())
-                settings.setValue(key, path);
-        }
-        showDetails();
     });
     return page;
 }
@@ -368,7 +316,6 @@ void MainWindow::scan() {
 }
 
 void MainWindow::populate() {
-    const QSignalBlocker block(list);
     list->setSortingEnabled(false);
     list->clear();
     const auto query = search->text().trimmed();
@@ -396,47 +343,36 @@ void MainWindow::populate() {
     else if (!count && !query.isEmpty())
         status->setText("No matches. Try another title or format.");
     else if (!count)
-        status->setText("Choose a folder with NUP or NRO files, or extracted ExeFS directories.");
+        status->setText("Choose a folder with NUP or NRO files.");
     else
         status->setText(QString("%1 %2   /   Double-click to run").arg(count).arg(count == 1 ? "title" : "titles"));
-    showDetails();
-}
-
-void MainWindow::showDetails() {
-    auto *item = list->currentItem();
-    panel->setVisible(item != nullptr);
-    if (!item)
-        return;
-
-    const auto &title = titles.at(item->data(0, Qt::UserRole).toInt());
-    selection = title.path;
-    QPixmap art = QPixmap::fromImage(title.cover);
-    if (art.isNull())
-        art.load(":/oboromi_logo.png");
-    cover->setPixmap(art);
-    version->setText(title.version);
-    version->setVisible(!title.version.isEmpty());
-    name->setText(name->fontMetrics().elidedText(title.name, Qt::ElideRight, 500));
-    name->setToolTip(title.name);
-    const auto image = QSettings().value(title.romfsKey()).toString();
-    romfs->setVisible(title.format == "ExeFS");
-    romfs->setText(image.isEmpty() ? "Attach RomFS" : "Detach RomFS");
-    romfs->setToolTip(image);
 }
 
 void MainWindow::launch(const Title &title) {
-    Session session(title, this, console);
-    session.exec();
+    if (views->currentIndex() != 0)
+        return;
+
+    auto *session = new Session(title, views, console);
+    views->addWidget(session);
+    views->setCurrentWidget(session);
+    setWindowTitle("oboromi / " + title.name);
+    connect(session, &Session::backRequested, this, [this, session] {
+        views->removeWidget(session);
+        session->deleteLater();
+        setWindowTitle("oboromi");
+        if (list->isVisible())
+            list->setFocus();
+    });
 }
 
-void MainWindow::open(bool directory) {
-    const auto path = directory ? QFileDialog::getExistingDirectory(this, "Open ExeFS")
-                                : QFileDialog::getOpenFileName(this, "Open game or homebrew", {}, "Games and homebrew (*.nup *.NUP *.nro *.NRO)");
+void MainWindow::openFile() {
+    const auto path = QFileDialog::getOpenFileName(this, "Open game or homebrew", {},
+                                                   "Games and homebrew (*.nup *.NUP *.nro *.NRO)");
     if (path.isEmpty())
         return;
     const auto title = Title::fromPath(path);
     if (title.format.isEmpty()) {
-        QMessageBox::warning(this, "Cannot open title", "Select a valid NUP v1 game, NRO or extracted ExeFS. Update-only packages need a base game.");
+        QMessageBox::warning(this, "Cannot open title", "Select a valid NUP v1 game or NRO file. Update-only packages need a base game.");
         return;
     }
     launch(title);
@@ -476,9 +412,9 @@ QDialog *MainWindow::buildSettings() {
     timeout->setRange(1, 3600);
     timeout->setSuffix(" seconds");
     timeout->setValue(settings.value("timeout", 60).toInt());
-    timeout->setAccessibleName("NUP / ExeFS timeout");
+    timeout->setAccessibleName("NUP timeout");
     connect(timeout, &QSpinBox::valueChanged, this, [](int value) { QSettings().setValue("timeout", value); });
-    layout->addWidget(new QLabel("NUP / ExeFS timeout"), 2, 0);
+    layout->addWidget(new QLabel("NUP timeout"), 2, 0);
     layout->addWidget(timeout, 2, 1, Qt::AlignLeft);
 
     auto *startup = new QCheckBox("Open console on startup");

@@ -85,7 +85,7 @@ impl Process {
                             size,
                             kind: MemoryType::Shared,
                             permissions: MemProt::READ,
-                            borrowed: false,
+                            borrowed: None,
                             permission_locked: false,
                         },
                     );

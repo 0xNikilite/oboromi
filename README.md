@@ -28,9 +28,9 @@ you can click the map for a closer look at Switch 2 CPU instructions, shaders an
   a subset of A64 scalar floating-point and NEON instructions.
 - **Horizon.** The ExeFS runner handles threads, events, mutexes and memory
   permissions. It can read a matching RomFS image.
-- **GPU.** Nintendo Switch 2 Welcome Tour requests graphics initialization
-  (`GraphicsSupervisor:4`). oboromi stops there, at the moment! The texture demo you can find in the gui runs
-  separately and does not render game frames.
+- **GPU.** Nintendo Switch 2 Welcome Tour opens the NVIDIA control device,
+  queries GPU characteristics and opens the default display. It still stops
+  before rendering a frame. The Qt texture demo runs separately.
 
 ### try it
 

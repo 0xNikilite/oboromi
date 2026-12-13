@@ -4,6 +4,7 @@
 mod block_linear;
 mod copy;
 mod memory;
+pub(crate) mod profile;
 pub use memory::AddressSpace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

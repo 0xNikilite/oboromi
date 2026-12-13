@@ -3,6 +3,7 @@
 mod clock;
 mod ipc;
 mod sync;
+mod transfer;
 
 use self::sync::Signal;
 
@@ -60,13 +61,19 @@ pub(super) enum MemoryType {
     Inaccessible = 0x10,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Borrow {
+    StackAlias,
+    Transfer,
+}
+
 #[derive(Clone, Copy)]
 struct Region {
     start: u64,
     size: u64,
     kind: MemoryType,
     permissions: MemProt,
-    borrowed: bool,
+    borrowed: Option<Borrow>,
     permission_locked: bool,
 }
 
@@ -81,7 +88,7 @@ impl Region {
         bytes[8..16].copy_from_slice(&self.size.to_le_bytes());
         bytes[16..20].copy_from_slice(&(self.kind as u32).to_le_bytes());
         bytes[20..24].copy_from_slice(
-            &(u32::from(self.borrowed)
+            &(u32::from(self.borrowed.is_some())
                 | if self.permission_locked {
                     PERMISSION_LOCKED
                 } else {
@@ -99,7 +106,7 @@ impl Region {
             size,
             kind: MemoryType::Normal,
             permissions: MemProt::READ | MemProt::WRITE,
-            borrowed: false,
+            borrowed: None,
             permission_locked: false,
         }
     }
@@ -125,12 +132,12 @@ fn replace_region(regions: &mut Vec<Region>, index: usize, changed: Region) {
     );
 
     // Borrowed ranges must stay separate for the matching UnmapMemory call.
-    if changed.borrowed {
+    if changed.borrowed.is_some() {
         return;
     }
     let same = |r: &Region| {
         r.kind == changed.kind
-            && !r.borrowed
+            && r.borrowed.is_none()
             && r.permission_locked == changed.permission_locked
             && r.permissions == changed.permissions
     };
@@ -214,6 +221,7 @@ pub(super) struct Process {
     regions: Arc<Mutex<Vec<Region>>>,
     stack_aliases: Arc<Mutex<Vec<StackAlias>>>,
     threads: Mutex<ThreadTable>,
+    transfers: async_lock::Mutex<transfer::Transfers>,
     waiters: async_lock::Mutex<Vec<sync::LockWaiter>>,
     entropy: [u64; 4],
     main_priority: u8,
@@ -235,6 +243,7 @@ impl Process {
         Ok(Self {
             limit,
             regions: Arc::default(),
+            transfers: Default::default(),
             stack_aliases: Arc::default(),
             threads: Mutex::default(),
             waiters: async_lock::Mutex::default(),
@@ -285,7 +294,7 @@ impl Process {
             size,
             kind,
             permissions,
-            borrowed: false,
+            borrowed: None,
             permission_locked: false,
         });
     }
@@ -297,7 +306,7 @@ impl Process {
                 size: self.limit.wrapping_neg(),
                 kind: MemoryType::Inaccessible,
                 permissions: MemProt::NONE,
-                borrowed: false,
+                borrowed: None,
                 permission_locked: false,
             };
         }
@@ -321,7 +330,7 @@ impl Process {
             size: end - start,
             kind: MemoryType::Unmapped,
             permissions: MemProt::NONE,
-            borrowed: false,
+            borrowed: None,
             permission_locked: false,
         }
     }
@@ -361,7 +370,8 @@ impl Process {
                 };
                 let rw = MemProt::READ | MemProt::WRITE;
                 if map {
-                    if source.kind != MemoryType::CodeMutable
+                    if source.borrowed.is_some()
+                        || source.kind != MemoryType::CodeMutable
                         || source.permission_locked
                         || source.permissions != rw
                         || src < source.start
@@ -384,7 +394,7 @@ impl Process {
                             size,
                             kind: MemoryType::Stack,
                             permissions: rw,
-                            borrowed: false,
+                            borrowed: None,
                             permission_locked: false,
                         },
                     );
@@ -395,7 +405,7 @@ impl Process {
                             start: src,
                             size,
                             permissions: MemProt::NONE,
-                            borrowed: true,
+                            borrowed: Some(Borrow::StackAlias),
                             ..source
                         },
                     );
@@ -415,7 +425,7 @@ impl Process {
                         source_index,
                         Region {
                             permissions: rw,
-                            borrowed: false,
+                            borrowed: None,
                             ..source
                         },
                     );
@@ -453,7 +463,7 @@ impl Process {
                 };
                 if region.start > address
                     || region.end() < end
-                    || region.borrowed
+                    || region.borrowed.is_some()
                     || region.kind != MemoryType::CodeMutable
                 {
                     return INVALID_CURRENT_MEMORY;
@@ -531,7 +541,8 @@ impl Process {
                 let old_size = current.map_or(0, |region| region.size);
                 let used: u64 = regions
                     .iter()
-                    .filter(|region| region.start != base && !region.borrowed)
+                    .filter(|region| region.start != base)
+                    .filter(|region| region.borrowed != Some(Borrow::StackAlias))
                     .map(|region| region.size)
                     .sum();
                 if size > MEMORY_SIZE.saturating_sub(used) {
@@ -618,7 +629,7 @@ impl Process {
                 }
                 let used: u64 = regions
                     .iter()
-                    .filter(|region| !region.borrowed)
+                    .filter(|region| region.borrowed != Some(Borrow::StackAlias))
                     .map(|region| region.size)
                     .sum();
                 let added: u64 = gaps.iter().map(|gap| gap.end - gap.start).sum();
@@ -678,7 +689,7 @@ impl Process {
                 .lock()
                 .unwrap()
                 .iter()
-                .filter(|region| !region.borrowed)
+                .filter(|region| region.borrowed != Some(Borrow::StackAlias))
                 .map(|region| region.size)
                 .sum()),
             12 => Ok(0),
@@ -705,7 +716,7 @@ impl Process {
                 let mut regions = regions.lock().unwrap();
                 let used: u64 = regions
                     .iter()
-                    .filter(|region| !region.borrowed)
+                    .filter(|region| region.borrowed != Some(Borrow::StackAlias))
                     .map(|region| region.size)
                     .sum();
                 if PAGE_SIZE > MEMORY_SIZE.saturating_sub(used) {
@@ -744,7 +755,7 @@ impl Process {
                         size: PAGE_SIZE,
                         kind: MemoryType::ThreadLocal,
                         permissions: rw,
-                        borrowed: false,
+                        borrowed: None,
                         permission_locked: false,
                     },
                 );
@@ -960,6 +971,9 @@ impl Process {
     }
 
     async fn close_handle(&self, space: &AddrSpace, handle: u32) -> u64 {
+        if let Some(result) = self.close_transfer(space, handle).await {
+            return result;
+        }
         match self.close_thread_handle(handle) {
             Ok(entry) => {
                 if handle != MAIN_THREAD_HANDLE as u32 {
@@ -1062,12 +1076,17 @@ impl Process {
                 None => (INVALID_HANDLE, 0),
             },
             0x10 => (task.core().index() as u64, 0),
+            0x11 => (self.signal_cache(task, x0 as u32).await, 0),
             0x12 | 0x17 => (self.ipc.clear_event(x0 as u32, id == 0x17), 0),
             0x13 | 0x14 => (
                 self.map_clock(space, x0 as u32, x1, x2, (id == 0x13).then_some(x3 as u32))
                     .await,
                 0,
             ),
+            0x15 => match self.create_transfer(space, x1, x2, x3 as u32).await {
+                Ok(handle) => (0, u64::from(handle)),
+                Err(result) => (result, 0),
+            },
             0x16 => (self.close_handle(space, x0 as u32).await, 0),
             0x18 => match self
                 .wait_synchronization(task, x1, x2 as u32, x3 as i64)
@@ -1086,7 +1105,7 @@ impl Process {
                 Ok(handle) => (0, u64::from(handle)),
                 Err(result) => (result, 0),
             },
-            0x21 => (self.ipc.request(task, x0 as u32).await, 0),
+            0x21 => (self.ipc.request(self, task, x0 as u32).await, 0),
             0x29 => match self.get_info(x1 as u32, x2 as u32, x3) {
                 Ok(value) => (0, value),
                 Err(result) => (result, 0),
@@ -1102,7 +1121,10 @@ impl Process {
         };
         task.with_state(|state| {
             state.x[0] = result;
-            if matches!(id, 0x01 | 0x06 | 0x08 | 0x0c | 0x18 | 0x1f | 0x25 | 0x29) {
+            if matches!(
+                id,
+                0x01 | 0x06 | 0x08 | 0x0c | 0x15 | 0x18 | 0x1f | 0x25 | 0x29
+            ) {
                 state.x[1] = value;
             }
         });

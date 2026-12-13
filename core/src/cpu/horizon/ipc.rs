@@ -1,3 +1,5 @@
+mod graphics;
+
 use super::{
     CURRENT_PROCESS, INVALID_COMBINATION, INVALID_HANDLE, INVALID_POINTER, INVALID_STATE,
     NOT_IMPLEMENTED, OUT_OF_HANDLES, Signal, kernel_error,
@@ -38,6 +40,7 @@ struct SessionTable {
     time_handles: HashSet<u32>,
     applet_message: Arc<Signal>,
     graphics_session: Option<u32>,
+    graphics: graphics::Supervisor,
     romfs_size: Option<u64>,
     cpu_boost: u32,
     focus_changed: bool,
@@ -59,6 +62,7 @@ impl Default for SessionTable {
         Self {
             applet_message,
             graphics_session: None,
+            graphics: Default::default(),
             romfs_size: None,
             cpu_boost: 0,
             focus_changed: true,
@@ -85,6 +89,11 @@ struct Session {
     root: Service,
     domain: Option<Domain>,
     clients: usize,
+    slots: Vec<Option<Arc<Signal>>>,
+    worker: Option<u32>,
+    devices: HashSet<u32>,
+    display_refs: u32,
+    monitors: [Option<u32>; 8],
 }
 
 struct Domain {
@@ -105,6 +114,11 @@ enum Service {
     DisplayController,
     DebugFunctions,
     GraphicsSupervisor,
+    GpuControl,
+    GpuWorker,
+    Display,
+    Syncpoint,
+    NvDrv { firmware_margin: bool },
     LibraryAppletCreator,
     ApplicationFunctions,
     PerformanceFunctions,
@@ -144,6 +158,7 @@ struct Request<'a> {
     send_pid: bool,
     copied_process: bool,
     send_buffers: u32,
+    device: Option<graphics::Device>,
     receive: Option<OutputBuffer>,
     payload: &'a [u8],
 }
@@ -175,6 +190,10 @@ struct Reply {
 
 impl Reply {
     fn encode(self, request: &Request<'_>) -> [u8; IPC_BUFFER_SIZE] {
+        self.encode_for(request.protocol, request.target)
+    }
+
+    fn encode_for(self, protocol: Protocol, target: Target) -> [u8; IPC_BUFFER_SIZE] {
         let mut words = [0; IPC_BUFFER_SIZE / 4];
         if let Some(handle) = self.handle {
             words[1] = 1 << 31;
@@ -184,14 +203,11 @@ impl Reply {
             };
             words[3] = handle.raw();
         }
-        if !matches!(
-            request.target,
-            Target::CloseSession | Target::CloseObject(_)
-        ) {
-            match request.protocol {
+        if !matches!(target, Target::CloseSession | Target::CloseObject(_)) {
+            match protocol {
                 Protocol::Cmif { version, token } => {
                     let mut at = 4;
-                    if matches!(request.target, Target::Object(_)) {
+                    if matches!(target, Target::Object(_)) {
                         words[at] = u32::from(self.object.is_some());
                         at += 4;
                         words[1] |= 4;
@@ -214,7 +230,16 @@ impl Reply {
                 }
                 Protocol::Tipc => {
                     words[1] |= 1;
-                    words[if self.handle.is_some() { 4 } else { 2 }] = self.result as u32;
+                    let at = if self.handle.is_some() { 4 } else { 2 };
+                    words[at] = self.result as u32;
+                    if let Some(value) = self.double_word {
+                        words[1] += 2;
+                        words[at + 1] = value as u32;
+                        words[at + 2] = (value >> 32) as u32;
+                    } else if let Some(word) = self.word {
+                        words[1] += 1;
+                        words[at + 1] = word;
+                    }
                 }
             }
         }
@@ -325,6 +350,7 @@ fn parse_request(buffer: &[u8], domain: bool) -> Option<Request<'_>> {
         send_pid,
         copied_process,
         send_buffers,
+        device: None,
         receive,
         payload: &[],
     };
@@ -381,14 +407,24 @@ impl SessionTable {
     }
 
     fn open(&mut self, root: Service) -> Option<u32> {
-        let handle = self.allocate_handle()?;
+        let handle = self.create_session(root)?;
         self.clients.insert(handle, Some(handle));
+        Some(handle)
+    }
+
+    fn create_session(&mut self, root: Service) -> Option<u32> {
+        let handle = self.allocate_handle()?;
         self.sessions.insert(
             handle,
             Session {
                 root,
                 domain: None,
                 clients: 1,
+                slots: Vec::new(),
+                worker: None,
+                devices: HashSet::new(),
+                display_refs: 0,
+                monitors: [None; 8],
             },
         );
         Some(handle)
@@ -396,18 +432,25 @@ impl SessionTable {
 
     fn duplicate_client(&mut self, id: u32) -> Option<u32> {
         let copy = self.allocate_handle()?;
+        self.sessions.get_mut(&id)?.clients += 1;
         self.clients.insert(copy, Some(id));
-        self.sessions.get_mut(&id).unwrap().clients += 1;
         Some(copy)
     }
 
     fn disconnect(&mut self, client: u32) {
         if let Some(id) = self.clients.get_mut(&client).and_then(Option::take) {
-            let session = self.sessions.get_mut(&id).unwrap();
-            session.clients -= 1;
-            if session.clients == 0 && self.graphics_session != Some(id) {
-                self.sessions.remove(&id);
-            }
+            self.release_session(id);
+        }
+    }
+
+    fn release_session(&mut self, id: u32) {
+        let session = self.sessions.get_mut(&id).unwrap();
+        session.clients -= 1;
+        if session.clients == 0
+            && self.graphics_session != Some(id)
+            && let Some(worker) = self.sessions.remove(&id).and_then(|session| session.worker)
+        {
+            self.release_session(worker);
         }
     }
 
@@ -675,7 +718,11 @@ impl SessionTable {
             }
             (Service::WindowController, 1 | 2) => {
                 // The bootstrap process is the only applet and has no caller.
-                reply.word = Some(u32::from(request.id == 1));
+                reply.word = Some(if request.id == 1 {
+                    graphics::APPLET_ID
+                } else {
+                    0
+                });
                 reply.trailing_zero_words = 1;
             }
             (Service::WindowController, 10 | 11) => {
@@ -729,20 +776,47 @@ impl SessionTable {
                     None => reply.result = OUT_OF_HANDLES,
                 }
             }
-            (Service::GraphicsSupervisor, 4) if matches!(request.protocol, Protocol::Tipc) => {
-                if !request.copied_process
-                    || request.send_pid
-                    || request.send_buffers != 0
-                    || request.payload.len() != 48
-                {
+            (Service::NvDrv { .. }, 0) if matches!(request.protocol, Protocol::Cmif { .. }) => {
+                let Some(graphics::Device::GpuControl) = request.device else {
+                    return Err(NOT_IMPLEMENTED);
+                };
+                let fd = (1..=64)
+                    .find(|fd| !session.devices.contains(fd))
+                    .ok_or(OUT_OF_HANDLES)?;
+                session.devices.insert(fd);
+                reply.double_word = Some(u64::from(fd));
+            }
+            (Service::NvDrv { .. }, 2) if matches!(request.protocol, Protocol::Cmif { .. }) => {
+                let fd = read_word(request.payload, 0).ok_or(INVALID_COMBINATION)?;
+                if !session.devices.remove(&fd) {
+                    return Err(INVALID_HANDLE);
+                }
+                reply.word = Some(0);
+            }
+            (Service::NvDrv { firmware_margin }, 13)
+                if matches!(request.protocol, Protocol::Cmif { .. }) =>
+            {
+                if request.copied_process || request.send_pid || request.send_buffers != 0 {
                     return Err(INVALID_COMBINATION);
                 }
-                let applet = u64::from_le_bytes(request.payload[..8].try_into().unwrap());
-                let flags = u64::from_le_bytes(request.payload[8..16].try_into().unwrap());
-                log::debug!(
-                    "GraphicsSupervisor.Initialize requested (applet {applet}, flags {flags:#x}), not implemented"
-                );
-                reply.result = NOT_IMPLEMENTED;
+                let enabled = match request.payload.first() {
+                    Some(0) => false,
+                    Some(1) => true,
+                    _ => return Err(INVALID_COMBINATION),
+                };
+                if firmware_margin != enabled {
+                    *service = Service::NvDrv {
+                        firmware_margin: enabled,
+                    };
+                }
+            }
+            (Service::Syncpoint | Service::GpuControl | Service::Display, _)
+                if matches!(request.protocol, Protocol::Tipc) =>
+            {
+                return self.control(handle, request);
+            }
+            (Service::GraphicsSupervisor, _) if matches!(request.protocol, Protocol::Tipc) => {
+                return self.supervisor(handle, request);
             }
             (Service::ApplicationProxy, 11) => {
                 return Ok(self.new_object(handle, request.target, Service::LibraryAppletCreator));
@@ -849,6 +923,18 @@ impl Sessions {
         }
     }
 
+    pub(super) fn cache_events(&self, complete: Arc<Signal>) -> Result<[u32; 2], u64> {
+        let mut table = self.state.lock().unwrap();
+        let request = table.allocate_handle().ok_or(OUT_OF_HANDLES)?;
+        table.external_handles += 1;
+        let Some(done) = table.allocate_handle() else {
+            table.external_handles -= 1;
+            return Err(OUT_OF_HANDLES);
+        };
+        table.events.insert(done, complete);
+        Ok([request, done])
+    }
+
     pub(super) fn allocate_external_handle(&self) -> Option<u32> {
         let mut table = self.state.lock().unwrap();
         let handle = table.allocate_handle()?;
@@ -916,12 +1002,80 @@ impl Sessions {
         self.state.lock().unwrap().close_session(handle);
     }
 
-    pub(super) async fn request(&self, task: &mut TaskMutator<'_>, handle: u32) -> u64 {
+    pub(super) async fn request(
+        &self,
+        process: &super::Process,
+        task: &mut TaskMutator<'_>,
+        handle: u32,
+    ) -> u64 {
         let tls = task.with_state(|state| state.tpidrro_el0);
         let mut buffer = [0; IPC_BUFFER_SIZE];
         if task.load_bytes(tls, &mut buffer).await.is_err() {
             self.discard_session(handle);
             return INVALID_POINTER;
+        }
+        if read_word(&buffer, 0) == Some(graphics::IOCTL3_HEADER) {
+            return match self.ioctl3(task, handle, &buffer).await {
+                Ok(bytes) => task
+                    .store_bytes(tls, &bytes)
+                    .await
+                    .map_or(INVALID_POINTER, |_| 0),
+                Err(error) => error,
+            };
+        }
+        let open_device = matches!(read_word(&buffer, 0), Some(0x100004 | 0x100006))
+            && read_word(&buffer, 4).is_some_and(|w| w >> 31 == 0)
+            && read_word(&buffer, 32) == Some(CMIF_IN_MAGIC)
+            && read_word(&buffer, 40) == Some(0)
+            && {
+                let table = self.state.lock().unwrap();
+                table
+                    .clients
+                    .get(&handle)
+                    .copied()
+                    .flatten()
+                    .and_then(|id| table.sessions.get(&id))
+                    .is_some_and(|session| {
+                        matches!(session.root, Service::NvDrv { .. }) && session.domain.is_none()
+                    })
+            };
+        let device = if open_device {
+            graphics::Device::read(task, &buffer).await
+        } else {
+            None
+        };
+        if read_word(&buffer, 0) == Some(16 + 204) {
+            let ready = {
+                let table = self.state.lock().unwrap();
+                table.graphics.syncpoints
+                    && table.graphics_session.is_some()
+                    && table.clients.get(&handle) == Some(&table.graphics_session)
+            };
+            if !ready {
+                return INVALID_STATE;
+            }
+            log::debug!("Horizon GraphicsSupervisor:204");
+            if read_word(&buffer, 4) != Some(0x8000_0006)
+                || read_word(&buffer, 8) != Some(4)
+                || [1, 0x1ff, 0x1000, 0, 0x2000, 0]
+                    .into_iter()
+                    .enumerate()
+                    .any(|(i, v)| read_word(&buffer, 20 + i * 4) != Some(v))
+            {
+                return INVALID_COMBINATION;
+            }
+            return process
+                .bind_cache(
+                    task,
+                    tls,
+                    [
+                        read_word(&buffer, 12).unwrap(),
+                        read_word(&buffer, 16).unwrap(),
+                    ],
+                )
+                .await
+                .err()
+                .unwrap_or(0);
         }
         let result = {
             let mut table = self.state.lock().unwrap();
@@ -929,9 +1083,12 @@ impl Sessions {
                 Some(None) => Err(SESSION_CLOSED),
                 Some(Some(id)) => match parse_request(&buffer, table.sessions[id].domain.is_some())
                 {
-                    Some(request) => table
-                        .dispatch(handle, &request)
-                        .map(|reply| (reply.handle, reply.output, reply.encode(&request))),
+                    Some(mut request) => {
+                        request.device = device;
+                        table
+                            .dispatch(handle, &request)
+                            .map(|reply| (reply.handle, reply.output, reply.encode(&request)))
+                    }
                     None => {
                         log::debug!("unsupported HIPC message on handle {handle:#x}");
                         Err(INVALID_COMBINATION)
@@ -973,13 +1130,96 @@ mod tests {
     }
 
     #[test]
-    fn graphics_session_survives_close_and_rejects_unimplemented_initialization() {
+    fn graphics_bootstrap_requires_a_local_process_and_ordered_commands() {
+        let mut table = SessionTable::default();
+        let client = table.open(Service::GraphicsSupervisor).unwrap();
+        let mut send = |bytes: Vec<u8>| {
+            let request = parse_request(&bytes, false).unwrap();
+            let reply = table.dispatch(client, &request).unwrap();
+            (reply.result, reply.encode(&request))
+        };
+        let bind = message([27, 0x8000_0000, 2, CURRENT_PROCESS]);
+        let complete = message([117, 0]);
+        let mode = message([142, 0]);
+        assert_eq!(send(bind.clone()).0, INVALID_STATE);
+        assert_eq!(send(mode.clone()).0, INVALID_STATE);
+        let mut init = [0; 16];
+        init[..8].copy_from_slice(&[20, 0x8000_000c, 2, CURRENT_PROCESS, 2, 0, 5, 0x8000_0000]);
+        assert_eq!(send(message(init)).0, kernel_error(14));
+        init[4] = 1;
+        init[15] = 1;
+        assert_eq!(send(message(init)).0, NOT_IMPLEMENTED);
+        init[15] = 0;
+        assert_eq!(send(message(init)).0, 0);
+        assert_eq!(send(complete.clone()).0, INVALID_STATE);
+        assert_eq!(send(bind).0, 0);
+        assert_eq!(send(complete).0, 0);
+        let (result, response) = send(mode);
+        assert_eq!(result, 0);
+        assert_eq!(response[..16], message([0, 2, 0, 0]));
+        assert_eq!(send(message([0xffff, 0])).0, NOT_IMPLEMENTED);
+    }
+
+    #[test]
+    fn gpu_worker_signal_and_session_follow_the_control_handle() {
+        let mut table = SessionTable::default();
+        let control = table.open(Service::GpuControl).unwrap();
+        let send = |table: &mut SessionTable, packet: Vec<u8>| {
+            table.dispatch(control, &parse_request(&packet, false).unwrap())
+        };
+        let range = send(&mut table, message([27, 0])).unwrap();
+        assert_eq!(range.double_word, Some(63 << 32));
+        assert!(matches!(
+            send(&mut table, message([28, 1, 64])),
+            Err(INVALID_COMBINATION)
+        ));
+        assert!(matches!(
+            send(&mut table, message([38, 0])),
+            Err(INVALID_STATE)
+        ));
+        let event = send(&mut table, message([28, 1, 3]))
+            .unwrap()
+            .handle
+            .unwrap()
+            .raw();
+        assert!(!table.events[&event].clear());
+        send(&mut table, message([37, 1, 3])).unwrap();
+        assert!(table.events[&event].clear());
+        let client = send(&mut table, message([38, 0]))
+            .unwrap()
+            .handle
+            .unwrap()
+            .raw();
+        let worker = table.clients[&client].unwrap();
+        assert!(!table.clients.contains_key(&worker));
+        assert!(table.close_session(control));
+        assert_eq!(table.sessions[&worker].clients, 1);
+        assert!(table.close_session(client));
+        assert!(table.sessions.is_empty());
+    }
+
+    #[test]
+    fn display_monitor_signals_only_its_registered_group() {
+        let mut table = SessionTable::default();
+        let display = table.open(Service::Display).unwrap();
+        let mut send =
+            |packet: Vec<u8>| table.dispatch(display, &parse_request(&packet, false).unwrap());
+        send(message([117, 3, 0x61666564, 0x00746c75, 1])).unwrap();
+        let a = send(message([47, 1, 0])).unwrap().handle.unwrap().raw();
+        let b = send(message([47, 1, 1])).unwrap().handle.unwrap().raw();
+        send(message([279, 3, 0x61666564, 0x00746c75, 1])).unwrap();
+        assert!(!table.events[&a].clear());
+        assert!(table.events[&b].clear());
+    }
+
+    #[test]
+    fn graphics_session_preserves_state_across_client_handles() {
         let mut table = SessionTable::default();
         let controller = table.open(Service::SelfController).unwrap();
         let open = message([4, 8, 0, 0, CMIF_IN_MAGIC, 0, 2000, 0, 0, 0]);
         let request = parse_request(&open, false).unwrap();
         let mut session = None;
-        for _ in 0..2 {
+        for expected in [0, INVALID_STATE] {
             let Some(ReplyHandle::Copy(client)) =
                 table.dispatch(controller, &request).unwrap().handle
             else {
@@ -1006,10 +1246,7 @@ mod tests {
                 0,
             ]);
             let command = parse_request(&init, false).unwrap();
-            assert_eq!(
-                table.dispatch(client, &command).unwrap().result,
-                NOT_IMPLEMENTED
-            );
+            assert_eq!(table.dispatch(client, &command).unwrap().result, expected);
             let short = message([20, 0x8000_0000, 2, CURRENT_PROCESS]);
             assert!(matches!(
                 table.dispatch(client, &parse_request(&short, false).unwrap()),

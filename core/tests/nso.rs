@@ -450,3 +450,25 @@ fn exefs_child_can_exit_the_process_after_main_returns() -> Result<(), BackendEr
     );
     Ok(())
 }
+
+#[test]
+fn transfer_memory_rejects_overlap_and_restores_writes_on_close() -> Result<(), BackendError> {
+    #[rustfmt::skip]
+    let main = [
+        // Lend the data page read-only and keep the handle in W20.
+        0xd000_0013, 0xaa13_03e1, 0xd282_0002, 0xd280_0023, 0xd400_02a1, 0x3500_0200, 0x2a01_03f4,
+        // A second loan of the same page must fail.
+        0xaa13_03e1, 0xd282_0002, 0xd280_0063, 0xd400_02a1, 0x3400_0140,
+        // Close the first handle and write through the original mapping.
+        0x2a14_03e0, 0xd400_02c1, 0x3500_00e0, 0xd280_0c65,
+        0xf900_0265, 0xf940_0266, 0xeb06_00bf, 0x5400_0041, EXIT_PROCESS, 0xd420_0020,
+    ];
+    let directory = tempfile::tempdir()?;
+    write_npdm(directory.path(), 7)?;
+    fs::write(directory.path().join("main"), image(&main, false))?;
+    assert_eq!(
+        run_exefs(directory.path())?.last().unwrap(),
+        "Guest exited via svcExitProcess."
+    );
+    Ok(())
+}

@@ -1,5 +1,7 @@
+#include <QFile>
 #include <QApplication>
 #include <QIcon>
+#include <QLoggingCategory>
 #include <QPainter>
 #include <QPixmap>
 #include <QRadialGradient>
@@ -7,6 +9,8 @@
 #include <QTimer>
 
 #include "MainWindow.h"
+#include "LogConsole.h"
+#include "Session.h"
 
 namespace {
 
@@ -69,7 +73,32 @@ void showSplashThenMainWindow() {
 } // namespace
 
 int main(int argc, char *argv[]) {
+    if (argc == 3 && QByteArray(argv[1]) == "--console") {
+        QCoreApplication console(argc, argv);
+        return LogConsole::follow(console.arguments().at(2));
+    }
+    if (argc > 1 && QByteArray(argv[1]) == "--guest") {
+        QCoreApplication guest(argc, argv);
+        return Session::runGuest(guest.arguments());
+    }
+    QLoggingCategory::setFilterRules("kf.kio.widgets.kdirmodel.debug=false\n"
+                                     "kf.kio.widgets.kdirmodel.info=false\n"
+                                     "kf.kio.widgets.kdirmodel.warning=false");
     QApplication app(argc, argv);
+    app.setStyle("Fusion");
+    auto palette = app.palette();
+    palette.setColor(QPalette::Window, QColor("#17171e"));
+    palette.setColor(QPalette::Base, QColor("#121218"));
+    palette.setColor(QPalette::Button, QColor("#23232c"));
+    palette.setColor(QPalette::Text, QColor("#f3f1fa"));
+    palette.setColor(QPalette::WindowText, QColor("#f3f1fa"));
+    palette.setColor(QPalette::ButtonText, QColor("#f3f1fa"));
+    palette.setColor(QPalette::Highlight, QColor("#bba8ff"));
+    palette.setColor(QPalette::HighlightedText, QColor("#14131c"));
+    app.setPalette(palette);
+    QFile style(":/style.qss");
+    if (style.open(QIODevice::ReadOnly))
+        app.setStyleSheet(QString::fromUtf8(style.readAll()));
     app.setApplicationName("oboromi");
     app.setOrganizationName("Nikilite");
     app.setWindowIcon(QIcon(logoPath));

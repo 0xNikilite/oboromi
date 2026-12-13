@@ -77,7 +77,6 @@ mod inst {
 
 fn run_translation_test(name: &str, instructions: &[u128]) -> TestResult {
     let start = Instant::now();
-    println!("Running test: {} ({} instructions)", name, instructions.len());
     let result = catch_unwind(AssertUnwindSafe(|| {
         let mut emitter = Emitter::new();
         emitter.emit_header();
@@ -134,7 +133,6 @@ pub fn run_gpu_tests() -> Vec<String> {
     let start_time = Instant::now();
 
     results.push("Starting GPU command and SM86 decoder tests...".to_string());
-    println!("Starting GPU command and SM86 decoder tests...");
 
     let tests = vec![
         super::ampere_dma::diagnostic(),
@@ -153,7 +151,6 @@ pub fn run_gpu_tests() -> Vec<String> {
             "{} {} - {} ({:?})",
             icon, t.name, t.message, t.duration
         );
-        println!("{}", line);
         results.push(line);
         if t.passed {
             passed += 1;
@@ -169,7 +166,6 @@ pub fn run_gpu_tests() -> Vec<String> {
         failed,
         total_time
     );
-    println!("{}", summary);
     results.push(summary);
 
     results

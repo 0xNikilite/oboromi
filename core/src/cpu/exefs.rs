@@ -1,4 +1,4 @@
-//! Start a process from the NSOs in an extracted ExeFS directory.
+//! Start a process from the NSOs in an ExeFS.
 
 use super::{
     cpu_manager::{BackendError, CpuManager, DebugCapture},
@@ -12,14 +12,14 @@ use rapid_arm_emu::{
 };
 use std::{
     fs::File,
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom},
     path::Path,
     sync::{Arc, OnceLock},
     time::Duration,
 };
 
 const CODE_BASE: u64 = 0x1000_0000;
-const MODULE_NAMES: [&str; 13] = [
+pub(super) const MODULE_NAMES: [&str; 13] = [
     "rtld", "main", "subsdk0", "subsdk1", "subsdk2", "subsdk3", "subsdk4", "subsdk5", "subsdk6",
     "subsdk7", "subsdk8", "subsdk9", "sdk",
 ];
@@ -32,10 +32,9 @@ struct Metadata {
 }
 
 impl Metadata {
-    fn read(path: &Path) -> Result<Self, BackendError> {
+    fn read(mut file: File) -> Result<Self, BackendError> {
         let mut meta = [0; 0x80];
-        File::open(path.join("main.npdm"))
-            .and_then(|mut file| file.read_exact(&mut meta))
+        file.read_exact(&mut meta)
             .map_err(|error| format!("main.npdm: {error}"))?;
         if &meta[..4] != b"META" {
             return Err("main.npdm has no META header".into());
@@ -70,13 +69,33 @@ impl Metadata {
     }
 }
 
-fn read_modules(directory: &Path) -> Result<Vec<(&'static str, Module)>, BackendError> {
+pub(crate) trait Storage: Send {
+    fn size(&self) -> u64;
+    fn read_at(&mut self, offset: u64, data: &mut [u8]) -> io::Result<()>;
+}
+
+struct Image(File, u64);
+
+impl Storage for Image {
+    fn size(&self) -> u64 {
+        self.1
+    }
+    fn read_at(&mut self, offset: u64, data: &mut [u8]) -> io::Result<()> {
+        self.0.seek(SeekFrom::Start(offset))?;
+        self.0.read_exact(data)
+    }
+}
+
+fn read_modules(
+    mut open: impl FnMut(&str) -> Result<Option<File>, BackendError>,
+) -> Result<Vec<(&'static str, Module)>, BackendError> {
     let mut modules = Vec::new();
     for name in MODULE_NAMES {
-        let file = match File::open(directory.join(name)) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound && name != "main" => continue,
-            Err(error) => return Err(format!("ExeFS {name}: {error}").into()),
+        let Some(file) = open(name).map_err(|error| format!("ExeFS {name}: {error}"))? else {
+            if name == "main" {
+                return Err("ExeFS main is missing".into());
+            }
+            continue;
         };
         let module = Module::open(file).map_err(|error| format!("ExeFS {name}: {error}"))?;
         modules.push((name, module));
@@ -101,10 +120,37 @@ pub fn run_with_romfs(
     directory: &Path,
     romfs: Option<File>,
     timeout: Duration,
+    line: impl FnMut(&str),
+) -> Result<(), BackendError> {
+    let storage = if let Some(file) = romfs {
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.len() < 0x50 {
+            return Err("expected a RomFS image".into());
+        }
+        Some(Box::new(Image(file, meta.len())) as Box<dyn Storage>)
+    } else {
+        None
+    };
+    run_program(
+        |name| match File::open(directory.join(name)) {
+            Ok(file) => Ok(Some(file)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        },
+        storage,
+        timeout,
+        line,
+    )
+}
+
+pub(super) fn run_program(
+    mut open: impl FnMut(&str) -> Result<Option<File>, BackendError>,
+    romfs: Option<Box<dyn Storage>>,
+    timeout: Duration,
     mut line: impl FnMut(&str),
 ) -> Result<(), BackendError> {
-    let meta = Metadata::read(directory)?;
-    let modules = read_modules(directory)?;
+    let meta = Metadata::read(open("main.npdm")?.ok_or("missing main.npdm")?)?;
+    let modules = read_modules(open)?;
     let tls = meta.address_limit - PAGE_SIZE;
     let stack_top = meta.address_limit - MAIN_STACK_TOP_OFFSET;
     let stack_base = stack_top - meta.stack_size;
@@ -119,7 +165,7 @@ pub fn run_with_romfs(
         meta.system_resource_size,
     )?;
     if let Some(image) = romfs {
-        bootstrap.attach_romfs(image)?;
+        bootstrap.attach_romfs(image);
     }
     let mut base = CODE_BASE;
     for (name, module) in modules {
@@ -171,7 +217,11 @@ mod tests {
         for (size, accepted) in [(0, false), (max, true), (max + 1, false)] {
             meta[0x1c..0x20].copy_from_slice(&size.to_le_bytes());
             std::fs::write(&path, meta).unwrap();
-            assert_eq!(Metadata::read(directory.path()).is_ok(), accepted, "{size}");
+            assert_eq!(
+                Metadata::read(File::open(&path).unwrap()).is_ok(),
+                accepted,
+                "{size}"
+            );
         }
     }
 }

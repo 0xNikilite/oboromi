@@ -28,10 +28,4 @@ std::vector<std::string> runGpuTests() {
     return std::move(g_collected);
 }
 
-std::vector<std::string> runHomebrew(const char *path) {
-    g_collected.clear();
-    oboromi_run_homebrew(path, &collectLine);
-    return std::move(g_collected);
-}
-
-}
+} // namespace RustBridge

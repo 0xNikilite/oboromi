@@ -4,12 +4,10 @@ use super::{
     CURRENT_PROCESS, INVALID_COMBINATION, INVALID_HANDLE, INVALID_POINTER, INVALID_STATE,
     NOT_IMPLEMENTED, OUT_OF_HANDLES, Signal, kernel_error,
 };
-use crate::nn::hipc::HeaderData;
+use crate::{cpu::exefs::Storage, nn::hipc::HeaderData};
 use rapid_arm_emu::handler::TaskMutator;
 use std::{
     collections::{HashMap, HashSet},
-    fs::File,
-    io::{self, Read, Seek, SeekFrom},
     sync::{Arc, Mutex},
 };
 
@@ -27,7 +25,7 @@ const ROOT_OBJECT: u32 = 1;
 #[derive(Default)]
 pub(super) struct Sessions {
     state: Mutex<SessionTable>,
-    romfs: Option<Mutex<File>>,
+    romfs: Option<Mutex<Box<dyn Storage>>>,
 }
 
 struct SessionTable {
@@ -885,17 +883,9 @@ impl SessionTable {
 }
 
 impl super::Process {
-    pub(in crate::cpu) fn attach_romfs(&mut self, file: File) -> io::Result<()> {
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.len() < 0x50 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "expected a RomFS image",
-            ));
-        }
-        self.ipc.state.get_mut().unwrap().romfs_size = Some(metadata.len());
-        self.ipc.romfs = Some(Mutex::new(file));
-        Ok(())
+    pub(in crate::cpu) fn attach_romfs(&mut self, storage: Box<dyn Storage>) {
+        self.ipc.state.get_mut().unwrap().romfs_size = Some(storage.size());
+        self.ipc.romfs = Some(Mutex::new(storage));
     }
 }
 
@@ -913,10 +903,10 @@ impl Sessions {
                 let file = self.romfs.as_ref().ok_or(INVALID_STATE)?;
                 buffer
                     .fill(task, |at, data| {
-                        let mut file = file.lock().unwrap();
-                        file.seek(SeekFrom::Start(offset + at))
-                            .map_err(|_| INVALID_STATE)?;
-                        file.read_exact(data).map_err(|_| INVALID_STATE)
+                        file.lock()
+                            .unwrap()
+                            .read_at(offset + at, data)
+                            .map_err(|_| INVALID_STATE)
                     })
                     .await
             }

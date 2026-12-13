@@ -194,7 +194,14 @@ void oboromi_run_gpu_tests(LineCallback cb);
 /// # Safety
 /// If non-null, `path` must point to a null-terminated UTF-8 path valid for
 /// the duration of the call. A null pointer selects the bundled demo.
-void oboromi_run_homebrew(const char* path, LineCallback cb);
+bool oboromi_run_homebrew(const char* path, LineCallback cb);
+
+/// Run an extracted ExeFS. Pass nullptr for an absent RomFS image.
+bool oboromi_run_exefs(const char *directory, const char *image, uint32_t seconds, LineCallback cb);
+
+using NupField = void (*)(void*, uint16_t, const uint8_t*, size_t);
+bool oboromi_nup_info(const char* path, void* context, NupField field);
+bool oboromi_run_nup(const char* path, uint32_t seconds, LineCallback cb);
 
 bool oboromi_texture_transfer(const uint8_t* input, uint8_t* output, size_t len, uint32_t width, uint32_t height, bool upload);
 

@@ -29,7 +29,7 @@ endif()
 # Qt6 GUI
 # Configure with: cmake -B build -DCMAKE_PREFIX_PATH="C:/Qt/6.12.0/msvc2022_64" (or your path)
 # Qt kit ABI must match Rust toolchain (MSVC vs MinGW)
-find_package(Qt6 REQUIRED COMPONENTS Widgets Concurrent)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Concurrent Network)
 qt_standard_project_setup()
 
 set(CMAKE_AUTOMOC ON)
@@ -38,6 +38,12 @@ set(CMAKE_AUTORCC ON)
 
 qt_add_executable(oboromi-gui
     gui-qt/src/main.cpp
+    gui-qt/src/Library.cpp
+    gui-qt/src/Library.h
+    gui-qt/src/LogConsole.cpp
+    gui-qt/src/LogConsole.h
+    gui-qt/src/Session.cpp
+    gui-qt/src/Session.h
     gui-qt/src/MainWindow.h
     gui-qt/src/TextureDemo.cpp
     gui-qt/src/MainWindow.cpp
@@ -53,6 +59,7 @@ target_include_directories(oboromi-gui PRIVATE
 target_link_libraries(oboromi-gui PRIVATE
     Qt6::Widgets
     Qt6::Concurrent
+    Qt6::Network
     oboromi_core
 )
 

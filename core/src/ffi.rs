@@ -75,7 +75,7 @@ pub extern "C" fn oboromi_run_gpu_tests(cb: LineCallback) {
 /// If non-null, `path` must point to a null-terminated UTF-8 path valid for
 /// the duration of the call. A null pointer selects the bundled demo.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn oboromi_run_homebrew(path: *const c_char, cb: LineCallback) {
+pub unsafe extern "C" fn oboromi_run_homebrew(path: *const c_char, cb: LineCallback) -> bool {
     use crate::cpu::nro;
     use std::{ffi::CStr, fs::File, time::Duration};
 
@@ -89,11 +89,7 @@ pub unsafe extern "C" fn oboromi_run_homebrew(path: *const c_char, cb: LineCallb
         nro::run(File::open(path)?, timeout, line)
     };
 
-    match catch_unwind(run) {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => emit(cb, &format!("Stopped: {error}")),
-        Err(payload) => emit(cb, &format!("Stopped: {}", panic_message(&payload))),
-    }
+    guest_result(catch_unwind(run), cb)
 }
 
 /// Runs one texture demo upload or readback.
@@ -123,4 +119,104 @@ pub unsafe extern "C" fn oboromi_texture_transfer(
         true
     })
     .unwrap_or(false)
+}
+
+/// Runs an extracted ExeFS with an optional RomFS image.
+///
+/// # Safety
+/// The directory and any non-null image path must be valid UTF-8 C strings
+/// for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oboromi_run_exefs(
+    directory: *const c_char,
+    image: *const c_char,
+    seconds: u32,
+    cb: LineCallback,
+) -> bool {
+    use std::{ffi::CStr, fs::File, path::Path, time::Duration};
+
+    let run = || -> Result<(), crate::cpu::cpu_manager::BackendError> {
+        if directory.is_null() || seconds == 0 {
+            return Err("Missing ExeFS directory or timeout".into());
+        }
+        let path = unsafe { CStr::from_ptr(directory) }.to_str()?;
+        let romfs = if image.is_null() {
+            None
+        } else {
+            Some(File::open(unsafe { CStr::from_ptr(image) }.to_str()?)?)
+        };
+        crate::cpu::exefs::run_with_romfs(
+            Path::new(path),
+            romfs,
+            Duration::from_secs(seconds.into()),
+            |line| emit(cb, line),
+        )
+    };
+    guest_result(catch_unwind(run), cb)
+}
+
+fn guest_result(
+    result: std::thread::Result<Result<(), crate::cpu::cpu_manager::BackendError>>,
+    cb: LineCallback,
+) -> bool {
+    match result {
+        Ok(Ok(())) => return true,
+        Ok(Err(error)) => emit(cb, &format!("Stopped: {error}")),
+        Err(payload) => emit(cb, &format!("Stopped: {}", panic_message(&payload))),
+    }
+    false
+}
+
+fn open_nup(
+    path: &std::ffi::CStr,
+) -> Result<crate::cpu::nup::Package, crate::cpu::cpu_manager::BackendError> {
+    crate::cpu::nup::Package::open(std::fs::File::open(path.to_str()?)?)
+}
+
+/// # Safety
+/// `path` must be a valid C string. The callback must copy any data it retains
+/// and may only use `context` during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oboromi_nup_info(
+    path: *const c_char,
+    context: *mut std::ffi::c_void,
+    field: extern "C" fn(*mut std::ffi::c_void, u16, *const u8, usize),
+) -> bool {
+    if path.is_null() {
+        return false;
+    }
+    catch_unwind(|| {
+        let Ok(package) = open_nup(unsafe { std::ffi::CStr::from_ptr(path) }) else {
+            return false;
+        };
+        let id = format!("{:016X}", package.id);
+        field(context, 0, id.as_ptr(), id.len());
+        for (tag, bytes) in package.metadata {
+            field(context, tag, bytes.as_ptr(), bytes.len());
+        }
+        true
+    })
+    .unwrap_or(false)
+}
+
+/// # Safety
+/// `path` must point to a valid UTF-8 C string for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn oboromi_run_nup(
+    path: *const c_char,
+    seconds: u32,
+    cb: LineCallback,
+) -> bool {
+    guest_result(
+        catch_unwind(|| {
+            if path.is_null() || seconds == 0 {
+                return Err("Missing NUP path or timeout".into());
+            }
+            let package = open_nup(unsafe { std::ffi::CStr::from_ptr(path) })?;
+            package.run(std::time::Duration::from_secs(seconds.into()), |line| {
+                emit(cb, line)
+            })
+        }),
+        cb,
+    )
 }

@@ -13,7 +13,7 @@
 <h4 align="center">a work-in-progress nintendo switch 2 emulator foundation</h4>
 <h5 align="center">written lowercase.</h5>
 
-oboromi is an experimental emulator written primarily in Rust, with a Qt 6 debugging frontend.
+oboromi is an experimental emulator written primarily in Rust, with a Qt 6 desktop frontend.
 
 ## status
 
@@ -34,9 +34,21 @@ you can click the map for a closer look at Switch 2 CPU instructions, shaders an
 
 ### try it
 
-- Use **Run CPU Tests** and **Run GPU Tests** in Qt to see what passes.
+- In **Library**, choose a folder containing NUP games, NRO files or extracted
+  ExeFS directories. Double-click a title to start it. Press F5 to rescan.
+- [NUP v1](https://github.com/a55uka/nup) games open directly. oboromi uses the
+  newest bundled update and reads RomFS files on demand. Update-only packages
+  and DLC are unsupported. The bar tracks module loading. Game rendering is
+  still in development.
+- **Logs** shows the session output. In **Settings**, you can open a console
+  at startup and filter its output. When launched from a terminal, oboromi
+  reuses it. Otherwise, Linux builds try the default terminal and fall back
+  to a separate Qt window.
+- For ExeFS, select **Attach RomFS** to use a matching image. **Settings**
+  controls the NUP and ExeFS timeout and whether the library scans subfolders.
+- Open **Tools** for CPU and GPU tests.
 - Open the [texture demo](docs/ampere-gpu.md#texture-demo) to try a copy with your own image.
-- Choose **File > Run NRO demo** or **Open NRO...** to run a guest and see
+- Choose **File > Run NRO demo** or **Open file...** to run a guest and see
   its debug output and stop reason. [Homebrew guide](CONTRIBUTING.md#running-a-homebrew-image)
 - Run a standalone NSO from the terminal. [NSO guide](CONTRIBUTING.md#running-a-standalone-nso)
 - Boot modules from an extracted ExeFS. [ExeFS guide](CONTRIBUTING.md#booting-an-extracted-exefs)

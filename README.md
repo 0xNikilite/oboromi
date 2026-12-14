@@ -66,7 +66,7 @@ you can click the map for a closer look at Switch 2 CPU instructions, shaders an
 
 ## building
 
-Requirements: stable Rust, CMake, Ninja, a C++ compiler, and Qt 6.
+Requirements: stable Rust, CMake, Ninja, a C++ compiler, and Qt 6.6 or newer.
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for setup and build instructions.
 

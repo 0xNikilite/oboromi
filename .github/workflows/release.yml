@@ -32,6 +32,9 @@ jobs:
             asset: oboromi-linux-x64.tar.gz
           - runner: windows-2025
             asset: oboromi-windows-x64.zip
+            qt_arch: win64_msvc2022_64
+            # Qt 6.11+ splits Windows downloads by toolchain.
+            aqt_source: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
           - runner: macos-15
             asset: oboromi-macos-universal.dmg
     runs-on: ${{ matrix.runner }}
@@ -48,7 +51,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build pkg-config libclang-dev qt6-base-dev
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config libclang-dev patchelf \
+            libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libvulkan-dev
 
       - name: Set up MSVC
         if: runner.os == 'Windows'
@@ -57,20 +61,36 @@ jobs:
           arch: x64
 
       - name: Install Qt
-        if: runner.os != 'Linux'
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.10.2'
+          version: '6.12.1'
+          arch: ${{ matrix.qt_arch }}
+          aqtsource: ${{ matrix.aqt_source }}
           cache: true
 
       - name: Build and package Linux
         if: runner.os == 'Linux'
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD_LIBRARIES=-latomic
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOBOROMI_UPDATE_RAPID=OFF \
+            -DCMAKE_CXX_STANDARD_LIBRARIES=-latomic "-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR" \
+            -DOBOROMI_BUNDLE_QT=ON -DQT_DEPLOY_USE_PATCHELF=ON \
+            -DCMAKE_INSTALL_BINDIR=. -DCMAKE_INSTALL_LIBDIR=lib
           cmake --build build --parallel 3
-          mkdir -p dist/oboromi
-          install -m 755 build/oboromi dist/oboromi/oboromi
-          cp README.md license.txt dist/oboromi/
+          cmake --install build --prefix "$PWD/dist/oboromi"
+
+          find dist/oboromi/lib -maxdepth 1 -type f -name '*.so.*' \
+            -exec patchelf --set-rpath '$ORIGIN' {} +
+          unset LD_LIBRARY_PATH QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
+          ldd dist/oboromi/oboromi | awk -v lib="$PWD/dist/oboromi/lib/" '
+            /not found/ || ($1 ~ /^lib(Qt6|icu)/ && index($3, lib) != 1) { print; failed = 1 }
+            END { exit failed }
+          '
+          code=0
+          QT_QPA_PLATFORM=offscreen timeout 5 dist/oboromi/oboromi || code=$?
+          if [ "$code" -ne 124 ]; then
+            echo "Packaged Linux GUI exited early with code $code"
+            exit 1
+          fi
           tar -czf oboromi-linux-x64.tar.gz -C dist oboromi
 
       - name: Build and package Windows
@@ -80,7 +100,7 @@ jobs:
           LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOBOROMI_UPDATE_RAPID=OFF "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
           cmake --build build --parallel 3
           New-Item -ItemType Directory -Path dist/oboromi
           Copy-Item build/oboromi.exe, README.md, license.txt -Destination dist/oboromi
@@ -91,13 +111,13 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         env:
-          MACOSX_DEPLOYMENT_TARGET: '13.0'
+          MACOSX_DEPLOYMENT_TARGET: '14.4'
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           for arch in arm64 x86_64; do
             target="$arch"
             if [ "$arch" = arm64 ]; then target=aarch64; fi
-            cmake -S . -B "build-$arch" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            cmake -S . -B "build-$arch" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOBOROMI_UPDATE_RAPID=OFF \
               -DCMAKE_MACOSX_BUNDLE=ON "-DCMAKE_OSX_ARCHITECTURES=$arch" \
               "-DRust_CARGO_TARGET=$target-apple-darwin" "-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR"
             cmake --build "build-$arch" --parallel 3

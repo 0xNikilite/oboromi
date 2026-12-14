@@ -17,34 +17,19 @@ corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml" LO
 
 option(OBOROMI_UPDATE_RAPID "Update rapid-arm-emu from main before building" ON)
 if(OBOROMI_UPDATE_RAPID)
-    set(_cargo_hints
-        "$ENV{CARGO_HOME}/bin"
-        "$ENV{USERPROFILE}/.cargo/bin"
-        "$ENV{HOME}/.cargo/bin"
-    )
-    if(Rust_CARGO)
-        get_filename_component(_rust_bin "${Rust_CARGO}" DIRECTORY)
-        list(PREPEND _cargo_hints "${_rust_bin}")
-    endif()
-    find_program(OBOROMI_CARGO cargo HINTS ${_cargo_hints} REQUIRED)
-
     add_custom_target(update-rapid
-        COMMAND "${OBOROMI_CARGO}" update -p rapid-arm-emu
+        COMMAND "$<TARGET_FILE:Rust::Cargo>" update -p rapid-arm-emu
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         COMMENT "Updating rapid-arm-emu from Codeberg"
         VERBATIM
     )
-    if(TARGET cargo-prebuild_oboromi_core)
-        add_dependencies(cargo-prebuild_oboromi_core update-rapid)
-    else()
-        message(WARNING "cargo-prebuild_oboromi_core not found: update-rapid will not run before the Rust build")
-    endif()
+    add_dependencies(cargo-prebuild_oboromi_core update-rapid)
 endif()
 
 # Qt6 GUI
 # Configure with: cmake -B build -DCMAKE_PREFIX_PATH="C:/Qt/6.12.0/msvc2022_64" (or your path)
 # Qt kit ABI must match Rust toolchain (MSVC vs MinGW)
-find_package(Qt6 REQUIRED COMPONENTS Widgets Concurrent Network)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Widgets Concurrent Network)
 qt_standard_project_setup()
 
 set(CMAKE_AUTOMOC ON)
@@ -100,4 +85,19 @@ if(WIN32)
             COMMENT "Deploy Qt DLLs"
         )
     endif()
+endif()
+
+option(OBOROMI_BUNDLE_QT "Bundle Qt with the Linux release" OFF)
+if(OBOROMI_BUNDLE_QT)
+    install(TARGETS oboromi-gui RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    install(FILES README.md license.txt DESTINATION .)
+    qt_generate_deploy_app_script(
+        TARGET oboromi-gui
+        OUTPUT_SCRIPT deploy_script
+        NO_TRANSLATIONS
+        INCLUDE_PLUGINS qoffscreen qxcb qwayland
+        POST_INCLUDE_REGEXES "/libQt6" "/libicu"
+        POST_EXCLUDE_REGEXES ".*"
+    )
+    install(SCRIPT "${deploy_script}")
 endif()

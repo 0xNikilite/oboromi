@@ -32,7 +32,7 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 [[package]]
 name = "arm-instruction-decoder"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#5b46b6c5c41f960a398c61d5f47c99cc1609eeb5"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#a9daac0dbf3820967d3201ae9a2dcf73488c77a2"
 
 [[package]]
 name = "arrayvec"
@@ -398,7 +398,7 @@ dependencies = [
 [[package]]
 name = "emu-abi"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#5b46b6c5c41f960a398c61d5f47c99cc1609eeb5"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#a9daac0dbf3820967d3201ae9a2dcf73488c77a2"
 dependencies = [
  "bytemuck",
  "crossbeam-utils",
@@ -408,7 +408,7 @@ dependencies = [
 [[package]]
 name = "emu-bytecode"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#5b46b6c5c41f960a398c61d5f47c99cc1609eeb5"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#a9daac0dbf3820967d3201ae9a2dcf73488c77a2"
 dependencies = [
  "bytemuck",
  "emu-abi",
@@ -417,7 +417,7 @@ dependencies = [
 [[package]]
 name = "emu-common"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#5b46b6c5c41f960a398c61d5f47c99cc1609eeb5"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#a9daac0dbf3820967d3201ae9a2dcf73488c77a2"
 dependencies = [
  "arrayvec",
  "atomic-wait",
@@ -433,7 +433,7 @@ dependencies = [
 [[package]]
 name = "emu-mmu"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#5b46b6c5c41f960a398c61d5f47c99cc1609eeb5"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#a9daac0dbf3820967d3201ae9a2dcf73488c77a2"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -637,7 +637,7 @@ dependencies = [
 [[package]]
 name = "jit-compiler-core"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#5b46b6c5c41f960a398c61d5f47c99cc1609eeb5"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#a9daac0dbf3820967d3201ae9a2dcf73488c77a2"
 dependencies = [
  "anyhow",
  "arrayvec",
@@ -756,7 +756,7 @@ dependencies = [
 [[package]]
 name = "memops"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#5b46b6c5c41f960a398c61d5f47c99cc1609eeb5"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#a9daac0dbf3820967d3201ae9a2dcf73488c77a2"
 dependencies = [
  "bytemuck",
  "crossbeam-utils",
@@ -932,7 +932,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 [[package]]
 name = "rapid-arm-emu"
 version = "0.0.0"
-source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#5b46b6c5c41f960a398c61d5f47c99cc1609eeb5"
+source = "git+https://codeberg.org/Nikilite/rapid-arm-emu?branch=main#a9daac0dbf3820967d3201ae9a2dcf73488c77a2"
 dependencies = [
  "anyhow",
  "arm-instruction-decoder",

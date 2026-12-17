@@ -218,7 +218,7 @@ impl Process {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rapid_arm_emu::rt::block_on;
+    use futures_lite::future::block_on;
     use std::{
         pin::pin,
         task::{Context, Waker},

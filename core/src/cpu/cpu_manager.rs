@@ -1,12 +1,12 @@
 //! A64 tasks running in a shared guest address space.
 
 use super::horizon::Process;
-use rapid_arm_emu::address_space::{AddrSpace, GuestVaBits, MemProt, PAGE_SIZE, PageNumber, Sharing};
-use rapid_arm_emu::handler::{
-    ContextHandler, Exception, InterruptHandler, TaskCtx, TaskMutator, UserHalt,
+use rapid_arm_emu::address_space::{
+    AddrSpace, GuestVaBits, MemProt, PAGE_SIZE, PageNumber, Sharing,
 };
+use rapid_arm_emu::handler::{ContextHandler, Exception, InterruptHandler, TaskCtx, TaskMutator};
 use rapid_arm_emu::state::{ExecState, PState};
-use rapid_arm_emu::{Affinity, CoreId, Cpu, CpuBuilder, Isa, PausedTask, TaskHandle, TaskOptions, rt};
+use rapid_arm_emu::{Affinity, CoreId, Cpu, CpuBuilder, Isa, PausedTask, TaskHandle, TaskOptions};
 use std::{
     collections::HashMap,
     error::Error,
@@ -79,6 +79,9 @@ impl InterruptHandler for Handler {
         exception: Exception,
     ) -> impl ContextHandler + 't {
         async move {
+            if matches!(exception, Exception::UserHalt(_)) {
+                return;
+            }
             if let Exception::Svc(id) = exception {
                 if id == 0x27
                     && let Some(capture) = &self.debug
@@ -118,15 +121,6 @@ impl InterruptHandler for Handler {
             }
         }
     }
-    fn on_core_interrupt_in_task<'t, 'a: 't>(
-        &'a self,
-        _: CoreId,
-        _: TaskCtx<'t>,
-        _: TaskMutator<'t>,
-        _: UserHalt,
-    ) -> impl ContextHandler + 't {
-        async {}
-    }
     fn on_task_exit(&self, task: &TaskHandle, _: i64) {
         // An ExeFS child can still report a stop after the main thread exits.
         if self.process.is_none() {
@@ -142,8 +136,6 @@ impl InterruptHandler for Handler {
                 .retain(|task, _| task.process() != process);
         }
     }
-
-    fn on_idle_core_interrupt(&self, _: CoreId, _: UserHalt) {}
 }
 
 pub type BackendError = Box<dyn Error + Send + Sync>;
@@ -208,7 +200,7 @@ impl RapidTask {
         &self,
         edit: impl FnOnce(&mut ExecState) -> R,
     ) -> Result<R, BackendError> {
-        let mut paused = rt::block_on(self.task.pause())?;
+        let mut paused = self.task.cpu().block_on(self.task.pause())?;
         let mut state = paused.state().clone();
         let result = edit(&mut state);
         validate_a64(&state)?;
@@ -218,14 +210,14 @@ impl RapidTask {
 
     /// Wait for the guest to exit and return its final exception and registers.
     pub fn wait(self) -> Result<Stop, BackendError> {
-        rt::block_on(self.task.exit_signal());
+        self.task.cpu().block_on(self.task.exit_signal());
         Ok(self.stop.try_recv()?)
     }
 
     /// Cancel the task if it does not reach an exception within the deadline.
     pub fn wait_timeout(self, timeout: Duration) -> Result<Stop, BackendError> {
         let stop = self.stop.recv_timeout(timeout)?;
-        rt::block_on(self.task.exit_signal());
+        self.task.cpu().block_on(self.task.exit_signal());
         Ok(stop)
     }
 }
@@ -280,7 +272,11 @@ impl CpuManager {
     }
 
     pub(crate) fn with_ram_size(cores: NonZero<usize>, bytes: usize) -> Result<Self, BackendError> {
-        Self::build(Cpu::builder().core_count(cores).ram_bytes(bytes), None, None)
+        Self::build(
+            Cpu::builder().core_count(cores).ram_bytes(bytes),
+            None,
+            None,
+        )
     }
 
     fn build(

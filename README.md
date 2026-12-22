@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="license.txt"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0-blue.svg?style=flat"></a>
+  <a href="license.txt"><img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg?style=flat"></a>
   <a href="https://discord.gg/g9sehj8bPz"><img alt="Discord" src="https://img.shields.io/discord/1387476383663390732?style=flat&label=Discord&color=5865F2&logo=discord&logoColor=white"></a>
 </p>
 
@@ -13,7 +13,7 @@
 <h4 align="center">a work-in-progress nintendo switch 2 emulator foundation</h4>
 <h5 align="center">written lowercase.</h5>
 
-oboromi is an experimental emulator written primarily in Rust, with a Qt 6 desktop frontend.
+oboromi is an experimental emulator written in Rust, with a Qt 6 / QML desktop frontend powered by [qtbridge-rust](https://github.com/qt/qtbridge-rust).
 
 ## status
 
@@ -59,20 +59,33 @@ you can click the map for a closer look at Switch 2 CPU instructions, shaders an
 
 ## repository
 
-- `core/` Rust emulator core
-- `gui-qt/` cpp Qt 6 frontend
+- `oboromi/` Rust emulator, CLI, and Qt 6 / QML desktop frontend
+- `gpu/` standalone Ampere GPU & Vulkan crate (`oboromi-gpu`)
 - `scripts/` code-generation and helper scripts
 - `docs/` documentation
 
 ## building
 
-Requirements: stable Rust, CMake, Ninja, a C++ compiler, and Qt 6.6 or newer.
+Requirements: Rust (Cargo) and Qt 6 (with Qt Quick / QML and `qmake6` on `PATH`).
+
+```sh
+# Launch the desktop UI
+cargo run -p oboromi
+
+# Run a guest headlessly from the CLI
+cargo run -p oboromi -- guest --format nro
+cargo run -p oboromi -- guest --format nup --path path/to/game.nup
+cargo run -p oboromi -- guest --format exefs --path path/to/exefs_dir
+
+# Run the workspace test suite
+cargo test --workspace
+```
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for setup and build instructions.
 
 ## license
 
-GPL-3.0. See [`license.txt`](license.txt).
+AGPL-3.0. See [`license.txt`](license.txt).
 
 ## what does the name mean?
 

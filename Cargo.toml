@@ -1,11 +1,15 @@
 [workspace]
 resolver = "3"
 members = [
-  "core",
+    "oboromi",
+    "gpu",
 ]
 
-[workspace.dependencies]
-log = "0.4"
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+authors = ["Nikilite", "Elizabeth"]
+license = "AGPL-3.0"
 
 [patch.crates-io]
 cranelift          = { git = "https://github.com/vrtgs/wasmtime.git", branch = "main" }

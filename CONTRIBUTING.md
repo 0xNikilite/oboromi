@@ -1,26 +1,24 @@
-updated : 08/08/2026
+updated : 23/12/2026
 
 # contributing to oboromi
 
-Thanks for the interest! oboromi is an (not yet what you probably think) emulator written in Rust
+Thanks for the interest! oboromi is an (not yet what you probably think) emulator written in Rust.
 
 ## before you start
 
 You'll need:
 - **Rust** stable, latest version ([rustup](https://rustup.rs) if you don't have it)
-- **CMake** latest version
-- **Ninja** (`winget install Ninja-Build.Ninja` on Windows, or your package manager on Linux/macOS)
-- **C++ compiler**: MSVC on Windows (via Visual Studio 2022/2026 Build Tools), Clang on Linux/macOS
-- **Qt 6** (6.12.0 or later recommended)
+- **C++ compiler** (required to compile `qtbridge-rust`'s Qt bridge): MSVC on Windows (via Visual Studio 2022/2026 Build Tools), Clang or GCC on Linux/macOS
+- **Qt 6** (6.12.0 or later recommended, with Qt Quick / QML and `qmake6`)
 
 ### installing Qt
 
 **Windows:**
-Download Qt from [qt.io](https://www.qt.io/development/download-qt-installer-oss) and install it. The default installation path is usually `C:\Qt`. During installation, make sure to select the MSVC 64-bit component (e.g., `msvc2022_64`).
+Download Qt from [qt.io](https://www.qt.io/development/download-qt-installer-oss) and install it. The default installation path is usually `C:\Qt`. During installation, make sure to select the MSVC 64-bit component (e.g., `msvc2022_64`) and ensure its `bin/` directory (containing `qmake6.exe`) is on your `PATH` (or set `QMAKE`).
 
 **Linux (Debian/Ubuntu):**
 ```bash
-sudo apt install qt6-base-dev qt6-declarative-dev
+sudo apt install qt6-base-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-dialogs
 ```
 For other distros, use your package manager.
 
@@ -28,78 +26,53 @@ For other distros, use your package manager.
 ```bash
 brew install qt@6
 ```
+Make sure `$(brew --prefix qt@6)/bin` is on your `PATH` (or set `QMAKE="$(brew --prefix qt@6)/bin/qmake6"`).
 
 ## building
 
-> **Windows users:** run these commands from the **Developer Command Prompt** or **Developer PowerShell** for Visual Studio (not the regular PowerShell). This ensures `cl.exe` and Ninja are in your `PATH`.
+> **Windows users:** run these commands from the **Developer Command Prompt** or **Developer PowerShell** for Visual Studio so `cl.exe` is in your `PATH`.
 
-### 1. configure the project
+oboromi is built purely with Cargo (no CMake required):
 
-Tell CMake where Qt is installed via `CMAKE_PREFIX_PATH`:
-
-**Windows (adjust the path to your Qt install):**
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="C:/Qt/6.12.0/msvc2022_64"
+```sh
+cargo build --release -p oboromi
 ```
 
-**Linux:**
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+Run the desktop GUI:
+
+```sh
+cargo run --release -p oboromi
 ```
 
-**macOS:**
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qt@6)"
-```
+To refresh `rapid-arm-emu` from the tracked branch before compiling:
 
-This only needs to be done once, or whenever you change CMake options.
-
-### 2. build the project
-
-same command on all platforms:
-
-```bash
-cmake --build build
-```
-
-CMake refreshes rapid-arm-emu from my (Nikilite) fork's `main` branch on
-Codeberg before compiling. To build with the revision already in
-`Cargo.lock`, configure with `-DOBOROMI_UPDATE_RAPID=OFF`. For direct Cargo
-commands, run `cargo update -p rapid-arm-emu` first to refresh that revision.
-
-### 3. run the executable
-
-The executable is placed directly in `build/`:
-
-**Windows:**
-```bash
-.\build\oboromi.exe
-```
-
-**Linux/macOS:**
-```bash
-./build/oboromi
+```sh
+cargo update -p rapid-arm-emu
 ```
 
 ## tests
 
 ```sh
-cargo update -p rapid-arm-emu
-cargo test --locked -p oboromi-core
+cargo test --locked --workspace
 ```
 
 The CPU suite uses [rapid-arm-emu](https://codeberg.org/Nikilite/rapid-arm-emu), including when
-run from the GUI. Integration tests exercise multiple cores, shared guest RAM
-and task control.
+run from the GUI. Integration tests exercise multiple cores, shared guest RAM,
+process/task control, NRO/NSO/ExeFS loading, and the Ampere GPU crate (`oboromi-gpu`).
 
 ## running a homebrew image
 
 In Qt, choose **File > Run NRO demo** to try the included program,
-or **File > Open NRO...** to load your own homebrew.
+or **File > Open file...** to load your own homebrew.
+
+From the terminal (either via the `guest` subcommand or the example):
 
 ```sh
-cargo run --locked -p oboromi-core --example run_nro -- --demo
-cargo run --locked -p oboromi-core --example run_nro -- /path/to/homebrew.nro
+cargo run --locked -p oboromi -- guest --format nro
+cargo run --locked -p oboromi -- guest --format nro --path /path/to/homebrew.nro
+
+cargo run --locked -p oboromi --example run_nro -- --demo
+cargo run --locked -p oboromi --example run_nro -- /path/to/homebrew.nro
 ```
 
 The runner accepts page-aligned NRO0 images and sets up a minimal homebrew
@@ -111,7 +84,7 @@ and homebrew graphics are still ahead.
 ## running a standalone nso
 
 ```sh
-cargo run --release --locked -p oboromi-core --example run_nso -- /path/to/program.nso
+cargo run --release --locked -p oboromi --example run_nso -- /path/to/program.nso
 ```
 
 The headless runner loads raw or LZ4-compressed NSO0 segments, verifies the
@@ -122,7 +95,8 @@ Use the ExeFS runner for programs with multiple modules.
 ## booting an extracted exefs
 
 ```sh
-cargo run --release --locked -p oboromi-core --example run_exefs -- /path/to/exefs
+cargo run --release --locked -p oboromi -- guest --format exefs --path /path/to/exefs
+cargo run --release --locked -p oboromi --example run_exefs -- /path/to/exefs
 ```
 
 To trace service calls with game data, pass a read-only RomFS image from
@@ -130,7 +104,8 @@ the same version as the ExeFS. The runner expects an unpacked ExeFS directory
 and a raw RomFS image.
 
 ```sh
-cargo run --release --locked -p oboromi-core --features trace --example run_exefs -- --romfs /path/to/romfs.bin /path/to/exefs
+cargo run --release --locked -p oboromi --features trace -- guest --format exefs --path /path/to/exefs --romfs /path/to/romfs.bin
+cargo run --release --locked -p oboromi --features trace --example run_exefs -- --romfs /path/to/romfs.bin /path/to/exefs
 ```
 
 The directory needs `main.npdm` and `main`. The runner maps `rtld`, `main`,
@@ -160,4 +135,4 @@ open an issue with:
 
 ## license
 
-By contributing, you agree your code gets released under GNU GPLv3, same as the rest of the project.
+By contributing, you agree your code gets released under GNU AGPLv3, same as the rest of the project.
